@@ -53,6 +53,7 @@ cd backend
 - `backend/app/db`: future database/session code
 - `backend/app/services`: future calendar and analysis logic
 - `backend/tests`: automated checks
+- `docs/wearable-upload-contract.md`: proposed format shared by the simulator and ESP32
 
 ## Next milestones
 
