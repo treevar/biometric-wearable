@@ -1,0 +1,8 @@
+{
+    "extraPaths": [
+        "typings/esp32c3",
+        "src/lib/"
+    ],
+    "venvPath": ".venv",
+    "reportMissingModuleSource": "none"
+}
