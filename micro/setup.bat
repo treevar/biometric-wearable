@@ -34,7 +34,7 @@ if errorlevel 1 exit /b %errorlevel%
 :: Install build tools
 pip install --upgrade pip
 if errorlevel 1 exit /b %errorlevel%
-pip install -q -r requirements.txt
+pip install -q -e ".[dev]"
 if errorlevel 1 exit /b %errorlevel%
 
 :: Install esp32c3 stubs
