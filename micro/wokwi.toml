@@ -1,0 +1,5 @@
+[wokwi]
+version = 1
+elf = "bin/ESP32_GENERIC_C3-20260824-v1.29.0.bin"
+firmware = "bin/ESP32_GENERIC_C3-20260824-v1.29.0.bin"
+rfc2217ServerPort = 4000
