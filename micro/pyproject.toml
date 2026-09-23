@@ -15,5 +15,6 @@ extraPaths = [
     "typings/esp32c3",
     "src/lib/"
 ]
+stubPath = "typings/esp32c3"
 venvPath = ".venv"
 reportMissingModuleSource = "none"

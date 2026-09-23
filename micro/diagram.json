@@ -4,15 +4,20 @@
   "editor": "wokwi",
   "parts": [ 
     { "type": "board-esp32-c3-devkitm-1", "id": "esp", "top": -72.1, "left": 139, "attrs": {} },
-    { "type": "chip-max30102", "id": "chip1", "top": 29.82, "left": -62.4, "attrs": {} }
+    { "type": "chip-max30102", "id": "max", "top": 29.82, "left": -62.4, "attrs": {} },
+    { "type": "wokwi-mpu6050", "id": "mpu", "top": 30, "left": 300, "attrs": {} }
   ],
   "connections": [ 
     [ "esp:TX", "$serialMonitor:RX", "", [] ], 
     [ "esp:RX", "$serialMonitor:TX", "", [] ],
-    ["chip1:SCL", "esp:6", "blue", []],
-    ["chip1:SDA", "esp:7", "white", []],
-    ["chip1:VCC", "esp:3V3.1", "red", []],
-    ["chip1:GND", "esp:GND.1", "black", []]
+    ["max:SCL", "esp:5", "blue", []],
+    ["max:SDA", "esp:4", "white", []],
+    ["max:VCC", "esp:3V3.1", "red", []],
+    ["max:GND", "esp:GND.1", "black", []],
+    ["mpu:GND", "esp:GND.2", "black", []],
+    ["mpu:VCC", "esp:3V3.2", "red", []],
+    ["mpu:SCL", "esp:5", "blue", []],
+    ["mpu:SDA", "esp:4", "white", []]
   ],
   "dependencies": {}
 }
