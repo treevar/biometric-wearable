@@ -1,0 +1,19 @@
+[project]
+name = "esp32c3-firmware"
+version = "0.1.0"
+description = "MicroPython firmware for the ESP32-C3 sleep tracker"
+requires-python = ">=3.11"
+
+[project.optional-dependencies]
+dev = [
+    "esptool>=5.4,<6",
+    "mpremote>=1.29,<2",
+]
+
+[tool.pyright]
+extraPaths = [
+    "typings/esp32c3",
+    "src/lib/"
+]
+venvPath = ".venv"
+reportMissingModuleSource = "none"
