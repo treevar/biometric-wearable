@@ -8,3 +8,5 @@ pytest-cache-files-*/
 dist/
 build/
 micro/typings/
+.micropico/
+.vscode/
