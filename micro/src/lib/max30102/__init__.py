@@ -21,7 +21,7 @@ from utime import sleep_ms, ticks_diff, ticks_ms
 from max30102.circular_buffer import CircularBuffer
 
 # I2C address (7-bit address)
-MAX3010X_I2C_ADDRESS = 0x57  # Right-shift of 0xAE, 0xAF
+MAX3010X_I2C_ADDRESS = 0x22 # < Used for wokwi sim. Actual > #0x57  # Right-shift of 0xAE, 0xAF
 
 # Status Registers
 MAX30105_INT_STAT_1 = 0x00
@@ -174,7 +174,7 @@ class MAX30102(object):
         self._i2c = i2c
         self._active_leds = 0
         self._pulse_width = None
-        self._multi_led_read_mode = None
+        self._multi_led_read_mode = 0
         # Store current config values to compute acquisition frequency
         self._sample_rate = None
         self._sample_avg = None

@@ -4,8 +4,9 @@ import time
 from mpu6050 import MPU6050
 from lib.max30102 import MAX30102
 
-i2c = SoftI2C(scl=Pin(21), sda=Pin(22), freq=400000)
+i2c = SoftI2C(scl=Pin(5), sda=Pin(4), freq=400000)
 ppgSense = MAX30102(i2c)
+mpuSense = None
 try:
     mpuSense = MPU6050(i2c)
 except Exception as e:
@@ -17,14 +18,11 @@ if(ppgSense.i2c_address not in i2cScan):
     print("MAX30102 not found, check wiring")
 else:
     print("MAX30102 found at address: 0x{:02X}".format(ppgSense.i2c_address))
-#if(mpuSense.addr not in i2cScan):
-#    print("MPU6050 not found, check wiring")
 
 print("main.py")
 
-builtInLED = Pin(2, Pin.OUT)
 while True:
-    builtInLED.on()
-    time.sleep(1)
-    builtInLED.off()
+    print("PPG IR: {}".format(ppgSense.get_ir()))
+    if(mpuSense != None):
+        print("MPU: {}".format(mpuSense.read_accel_abs()))
     time.sleep(1)
