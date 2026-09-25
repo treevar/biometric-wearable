@@ -1,19 +1,37 @@
 """Application factory and route registration."""
 
+from contextlib import asynccontextmanager
+
 from fastapi import FastAPI
 
 from app.config import Settings
+from app.db.database import DatabaseConnections
 from app.routes.health import router as health_router
+from app.routes.readiness import router as readiness_router
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
+
+    @asynccontextmanager
+    async def lifespan(application: FastAPI):
+        try:
+            yield
+        finally:
+            if application.state.databases is not None:
+                application.state.databases.close()
+
     application = FastAPI(
         title="Biometric Schedule Analyzer API",
         version="0.1.0",
         description="Backend for wearable measurements, sleep results, and calendar context.",
         debug=False,
+        lifespan=lifespan,
     )
     application.state.settings = settings
+    application.state.databases = (
+        DatabaseConnections(settings) if settings.database_configured else None
+    )
     application.include_router(health_router)
+    application.include_router(readiness_router)
     return application
