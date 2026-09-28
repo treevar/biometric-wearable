@@ -56,6 +56,19 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest
 ```
 
+## Send a mock wearable upload
+
+Start the backend, then open a second terminal in `backend` and run:
+
+```powershell
+.\.venv\Scripts\python.exe scripts\mock_wearable.py
+```
+
+The script generates five minutes of mock BPM, RR intervals, one-minute movement
+summaries, and battery information. It sends the batch to
+`POST /api/readings/batches` and prints the API response. To inspect a batch
+without sending it, add `--print-only`.
+
 ## Layout
 
 - `backend/app/routes`: HTTP endpoints
