@@ -16,54 +16,22 @@ class ContractModel(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
-class PpgSample(ContractModel):
-    """One raw MAX30102 reading; values use the sensor's unsigned ADC counts."""
+class HeartReading(ContractModel):
+    """Heart information calculated on the ESP32 from MAX30102 readings."""
 
     offset_ms: int = Field(ge=0)
-    red: int = Field(ge=0, le=262_143)
-    infrared: int = Field(ge=0, le=262_143)
+    heart_rate_bpm: float = Field(ge=20, le=250)
+    rr_interval_ms: int = Field(ge=240, le=3_000)
+    quality_score: float | None = Field(default=None, ge=0, le=1)
 
 
-class AccelerationSample(ContractModel):
-    """One MPU6050 acceleration reading in meters per second squared."""
+class MovementSummary(ContractModel):
+    """One fixed 60-second movement summary calculated from MPU6050 readings."""
 
-    offset_ms: int = Field(ge=0)
-    x_mps2: float = Field(ge=-200, le=200)
-    y_mps2: float = Field(ge=-200, le=200)
-    z_mps2: float = Field(ge=-200, le=200)
-
-
-class PpgStream(ContractModel):
-    sensor: Literal["MAX30102"] = "MAX30102"
-    sample_rate_hz: float = Field(gt=0, le=1_000)
-    led_current_red_ma: float | None = Field(default=None, ge=0, le=100)
-    led_current_infrared_ma: float | None = Field(default=None, ge=0, le=100)
-    samples: list[PpgSample] = Field(min_length=1, max_length=5_000)
-
-    @field_validator("samples")
-    @classmethod
-    def offsets_must_increase(cls, samples: list[PpgSample]) -> list[PpgSample]:
-        offsets = [sample.offset_ms for sample in samples]
-        if any(current <= previous for previous, current in zip(offsets, offsets[1:])):
-            raise ValueError("PPG sample offsets must be strictly increasing")
-        return samples
-
-
-class MotionStream(ContractModel):
-    sensor: Literal["MPU6050"] = "MPU6050"
-    sample_rate_hz: float = Field(gt=0, le=1_000)
-    accelerometer_range_g: Literal[2, 4, 8, 16]
-    samples: list[AccelerationSample] = Field(min_length=1, max_length=5_000)
-
-    @field_validator("samples")
-    @classmethod
-    def offsets_must_increase(
-        cls, samples: list[AccelerationSample]
-    ) -> list[AccelerationSample]:
-        offsets = [sample.offset_ms for sample in samples]
-        if any(current <= previous for previous, current in zip(offsets, offsets[1:])):
-            raise ValueError("motion sample offsets must be strictly increasing")
-        return samples
+    offset_ms: int = Field(ge=0, multiple_of=60_000)
+    movement_level: float = Field(ge=0, le=1)
+    movement_count: int = Field(ge=0)
+    quality_score: float | None = Field(default=None, ge=0, le=1)
 
 
 class MeasurementBatchV1(ContractModel):
@@ -76,11 +44,13 @@ class MeasurementBatchV1(ContractModel):
         description="UTC timestamp for offset_ms=0, formatted as ISO 8601 with Z"
     )
     battery_percent: float | None = Field(default=None, ge=0, le=100)
-    firmware_version: str | None = Field(
-        default=None, min_length=1, max_length=64
+    firmware_version: str | None = Field(default=None, min_length=1, max_length=64)
+    heart_readings: list[HeartReading] | None = Field(
+        default=None, min_length=1, max_length=5_000
     )
-    ppg: PpgStream | None = None
-    motion: MotionStream | None = None
+    movement_summaries: list[MovementSummary] | None = Field(
+        default=None, min_length=1, max_length=1_440
+    )
 
     @field_validator("recorded_at")
     @classmethod
@@ -91,8 +61,18 @@ class MeasurementBatchV1(ContractModel):
             raise ValueError("recorded_at must be UTC")
         return value
 
+    @field_validator("heart_readings", "movement_summaries")
+    @classmethod
+    def offsets_must_increase(cls, readings):
+        if readings is None:
+            return readings
+        offsets = [reading.offset_ms for reading in readings]
+        if any(current <= previous for previous, current in zip(offsets, offsets[1:])):
+            raise ValueError("reading offsets must be strictly increasing")
+        return readings
+
     @model_validator(mode="after")
-    def at_least_one_sensor_stream(self) -> "MeasurementBatchV1":
-        if self.ppg is None and self.motion is None:
-            raise ValueError("at least one sensor stream is required")
+    def at_least_one_reading_type(self) -> "MeasurementBatchV1":
+        if self.heart_readings is None and self.movement_summaries is None:
+            raise ValueError("at least one reading type is required")
         return self

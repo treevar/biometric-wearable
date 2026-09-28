@@ -15,32 +15,41 @@ def valid_batch() -> dict:
         "recorded_at": "2026-10-01T03:00:00Z",
         "battery_percent": 82.5,
         "firmware_version": "0.1.0",
-        "ppg": {
-            "sensor": "MAX30102",
-            "sample_rate_hz": 50,
-            "led_current_red_ma": 6.4,
-            "led_current_infrared_ma": 6.4,
-            "samples": [
-                {"offset_ms": 0, "red": 102340, "infrared": 114820},
-                {"offset_ms": 20, "red": 102415, "infrared": 114910},
-            ],
-        },
-        "motion": {
-            "sensor": "MPU6050",
-            "sample_rate_hz": 25,
-            "accelerometer_range_g": 2,
-            "samples": [
-                {"offset_ms": 0, "x_mps2": 0.04, "y_mps2": -0.08, "z_mps2": 9.79},
-                {"offset_ms": 40, "x_mps2": 0.05, "y_mps2": -0.07, "z_mps2": 9.80},
-            ],
-        },
+        "heart_readings": [
+            {
+                "offset_ms": 0,
+                "heart_rate_bpm": 68,
+                "rr_interval_ms": 882,
+                "quality_score": 0.92,
+            },
+            {
+                "offset_ms": 882,
+                "heart_rate_bpm": 69,
+                "rr_interval_ms": 870,
+                "quality_score": 0.94,
+            },
+        ],
+        "movement_summaries": [
+            {
+                "offset_ms": 0,
+                "movement_level": 0.18,
+                "movement_count": 3,
+                "quality_score": 0.94,
+            },
+            {
+                "offset_ms": 60_000,
+                "movement_level": 0.10,
+                "movement_count": 1,
+                "quality_score": 0.96,
+            },
+        ],
     }
 
 
-def test_valid_batch_accepts_independent_sensor_rates(valid_batch):
+def test_valid_processed_batch(valid_batch):
     batch = MeasurementBatchV1.model_validate(valid_batch)
-    assert batch.ppg.sample_rate_hz == 50
-    assert batch.motion.sample_rate_hz == 25
+    assert batch.heart_readings[0].heart_rate_bpm == 68
+    assert batch.movement_summaries[0].movement_count == 3
 
 
 @pytest.mark.parametrize("field", ["device_id", "batch_id", "recorded_at"])
@@ -57,26 +66,46 @@ def test_timestamp_must_be_utc(valid_batch):
         MeasurementBatchV1.model_validate(valid_batch)
 
 
-def test_sample_offsets_must_be_strictly_increasing(valid_batch):
-    valid_batch["ppg"]["samples"][1]["offset_ms"] = 0
+def test_reading_offsets_must_be_strictly_increasing(valid_batch):
+    valid_batch["heart_readings"][1]["offset_ms"] = 0
     with pytest.raises(ValidationError, match="strictly increasing"):
         MeasurementBatchV1.model_validate(valid_batch)
 
 
-def test_at_least_one_sensor_stream_is_required(valid_batch):
-    valid_batch["ppg"] = None
-    valid_batch["motion"] = None
-    with pytest.raises(ValidationError, match="at least one sensor stream"):
+def test_at_least_one_reading_type_is_required(valid_batch):
+    valid_batch["heart_readings"] = None
+    valid_batch["movement_summaries"] = None
+    with pytest.raises(ValidationError, match="at least one reading type"):
         MeasurementBatchV1.model_validate(valid_batch)
 
 
 def test_unknown_fields_are_rejected(valid_batch):
-    valid_batch["is_simulated"] = True
+    valid_batch["duration_seconds"] = 60
     with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
         MeasurementBatchV1.model_validate(valid_batch)
 
 
-def test_raw_ppg_must_fit_18_bit_adc(valid_batch):
-    valid_batch["ppg"]["samples"][0]["red"] = 262_144
+def test_raw_sensor_fields_are_rejected(valid_batch):
+    valid_batch["ppg"] = {"red": 102340, "infrared": 114820}
+    with pytest.raises(ValidationError, match="Extra inputs are not permitted"):
+        MeasurementBatchV1.model_validate(valid_batch)
+
+
+def test_movement_summary_starts_on_one_minute_boundary(valid_batch):
+    valid_batch["movement_summaries"][1]["offset_ms"] = 30_000
+    with pytest.raises(ValidationError):
+        MeasurementBatchV1.model_validate(valid_batch)
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("heart_rate_bpm", 300),
+        ("rr_interval_ms", 100),
+        ("quality_score", 1.1),
+    ],
+)
+def test_invalid_heart_values_are_rejected(valid_batch, field, value):
+    valid_batch["heart_readings"][0][field] = value
     with pytest.raises(ValidationError):
         MeasurementBatchV1.model_validate(valid_batch)
