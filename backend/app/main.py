@@ -8,7 +8,7 @@ from app.config import Settings
 from app.db.database import DatabaseConnections
 from app.routes.health import router as health_router
 from app.routes.readiness import router as readiness_router
-
+from app.routes.readings import router as readings_router
 
 def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings if settings is not None else Settings()
@@ -34,4 +34,5 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     )
     application.include_router(health_router)
     application.include_router(readiness_router)
+    application.include_router(readings_router)
     return application
