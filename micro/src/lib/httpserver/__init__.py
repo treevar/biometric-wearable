@@ -151,4 +151,3 @@ class MicroPyServer(object):
             self.send("Error: " + str_error)
             print(str_error)
 
-

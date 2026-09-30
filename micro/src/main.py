@@ -5,14 +5,22 @@ from mpu6050 import MPU6050
 from lib.max30102 import MAX30102
 import net
 import network
+from webserver import WebServer
 
-wifiCfg = net.getSavedWifiCreds()
-if(wifiCfg != None):
-    conStat = net.connectToWifi(wifiCfg[0], wifiCfg[1])
-    if(conStat == network.STAT_GOT_IP):
-        print("Connected with ip: ", network.WLAN(network.STA_IF).ipconfig("addr4"))
-    else:
-        print("Failed with status {}".format(conStat))
+apCreds = net.startAP(pswd="12345678")
+print("Started AP with ssid: '{}', paswd: '{}'".format(apCreds[0], apCreds[1]))
+server = WebServer()
+server.start()
+print("Started Server")
+
+
+#wifiCfg = net.getSavedWifiCreds()
+#if(wifiCfg != None):
+#    conStat = net.connectToWifi(wifiCfg[0], wifiCfg[1])
+#    if(conStat == network.STAT_GOT_IP):
+#        print("Connected with ip: ", network.WLAN(network.STA_IF).ipconfig("addr4"))
+#    else:
+#        print("Failed with status {}".format(conStat))
 
 
 i2c = SoftI2C(scl=Pin(5), sda=Pin(4), freq=400000)
