@@ -1,0 +1,12 @@
+# Normalize all text files to LF in the repository
+* text=auto
+
+# Force LF in the working directory for all text files
+* text eol=lf
+
+# Explicitly mark binary files to prevent conversion
+*.png binary
+*.jpg binary
+*.gif binary
+*.exe binary
+*.zip binary
