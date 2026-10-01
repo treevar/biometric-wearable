@@ -1,5 +1,8 @@
 import net
-from httpserver import MicroPyServer
+import network
+import _thread
+from micropyserver import MicroPyServer
+from config import wifiCfg
 
 HTML_CONFIG_PAGE = """<!DOCTYPE html>
 <html>
@@ -35,10 +38,20 @@ class WebServer:
     def __init__(self, port=80):
         self.server = MicroPyServer(port=port)
         self.server.add_route("/", lambda req: self.defHandler(req))
+        self.server.add_route("/submit", lambda req: self.submitHandler(req))
+        self._active = False
     def _createResHeader(self, status:str=HTTP_RES_OK, contentType:str=HTTP_CONTENT_TEXT) -> str:
         return "HTTP/{} {}\r\nContent-Type: {}\r\n\r\n".format(HTTP_VER, status, contentType)
     def start(self):
-        self.server.start()
+        if(self._active): return
+        try:
+            _thread.start_new_thread(self.server.start(), ())
+            self._active = True
+        except Exception as e:
+            print("Failed starting web server: {}".format(e))
+    def stop(self):
+        self._active = False
+        self.server.stop()
     def defHandler(self, req):
         header = self._createResHeader(contentType=HTTP_CONTENT_HTML)
         self.server.send(header)
@@ -69,6 +82,14 @@ class WebServer:
         header = self._createResHeader()
         self.server.send(header)
         self.server.send("Trying to connect to interface...")
-        if(pswd == None):
+        if(self.server._connect): #Close connection as connecting to wifi can take a bit
+            self.server._connect.close() 
+        if(pswd == None): #Could be an open network
             pswd = ""
-        net.connectToWifi(ssid, pswd)
+        conStat = net.connectToWifi(ssid, pswd)
+        if(conStat != network.STAT_GOT_IP):
+            print("Failed connecting to wifi")
+        else:
+            wifiCfg.set("ssid", ssid, save=False)
+            wifiCfg.set("pswd", pswd)
+
