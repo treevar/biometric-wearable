@@ -9,7 +9,8 @@
       - Bash: ```source .venv/bin/activate```
  - Run the following commands: 
     - ```esptool erase-flash```
-    - ```esptool --baud 460800 write_flash 0x1000 [FIRMWARE FILE NAME].bin```
+    - For ESP32```esptool --baud 460800 write_flash 0x1000 [FIRMWARE FILE NAME].bin```
+    - For ESP32C3 ```esptool --baud 460800 write_flash 0x0 [FIRMWARE FILE NAME].bin```
  - Verify by running ```mpremote```, you should get a REPL shell. 
     - Typing ```help()``` should print info starting with "Welcome to MicroPython on the ESP32!"
 
