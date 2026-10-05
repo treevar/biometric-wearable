@@ -18,8 +18,11 @@ class Settings(BaseSettings):
     database_port: int = Field(default=5432, ge=1, le=65535)
     database_user: str | None = None
     database_password: SecretStr | None = None
-    user_data_database: str = "postgres"
-    user_account_database: str = "users"
+    user_data_database: str = "biowear"
+    user_account_database: str = "biowear"
+    google_client_id: str | None = None
+    google_client_secret: SecretStr | None = None
+    google_redirect_uri: str = "http://127.0.0.1:8000/api/calendar/callback"
 
     @property
     def database_configured(self) -> bool:
@@ -27,3 +30,8 @@ class Settings(BaseSettings):
         return all(
             (self.database_host, self.database_user, self.database_password)
         )
+
+    @property
+    def google_calendar_configured(self) -> bool:
+        """Return whether Google Calendar OAuth settings are present."""
+        return all((self.google_client_id, self.google_client_secret))
