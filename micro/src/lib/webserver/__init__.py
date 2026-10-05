@@ -45,7 +45,7 @@ class WebServer:
     def start(self):
         if(self._active): return
         try:
-            _thread.start_new_thread(self.server.start(), ())
+            _thread.start_new_thread(self.server.start, ())
             self._active = True
         except Exception as e:
             print("Failed starting web server: {}".format(e))
@@ -84,12 +84,15 @@ class WebServer:
         self.server.send("Trying to connect to interface...")
         if(self.server._connect): #Close connection as connecting to wifi can take a bit
             self.server._connect.close() 
+        self.server.stop()
         if(pswd == None): #Could be an open network
             pswd = ""
+        print("Connecting to ssid: '{}', paswd: '{}'".format(ssid, pswd))
         conStat = net.connectToWifi(ssid, pswd)
         if(conStat != network.STAT_GOT_IP):
             print("Failed connecting to wifi")
         else:
             wifiCfg.set("ssid", ssid, save=False)
             wifiCfg.set("pswd", pswd)
+            print("Connected to wifi with ip: ", network.WLAN(network.STA_IF).ipconfig("addr4"))
 
