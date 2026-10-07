@@ -45,15 +45,18 @@ except Exception as e:
 print("Scanning i2c bus...")
 i2cScan = i2c.scan()
 
+ppgFound = False
+
 if(ppgSense.i2c_address not in i2cScan):
     print("MAX30102 not found, check wiring")
 else:
     print("MAX30102 found at address: 0x{:02X}".format(ppgSense.i2c_address))
-
+    ppgFound = True
 print("main.py")
 
 while True:
-    print("PPG IR: {}".format(ppgSense.get_ir()))
+    if(ppgFound):
+        print("PPG IR: {}".format(ppgSense.get_ir()))
     if(mpuSense != None):
         print("MPU: {}".format(mpuSense.read_accel_abs()))
     time.sleep(1)
