@@ -1,0 +1,1 @@
+For basic test scripts to verify hardware functionality among other things
