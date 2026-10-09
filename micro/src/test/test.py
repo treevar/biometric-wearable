@@ -1,14 +1,14 @@
-from util import urlDecode
+from net import urlDecode
 def testUrlDecode():
     # 1. Standard ASCII + plus as space
     assert urlDecode("Hello+World%21") == "Hello World!"
 
     # 2. Permitted control character (newline)
-    assert urlDecode("Line1%0ALine2", disallowAllNonPrintables=False) == "Line1\nLine2"
+    assert urlDecode("Line1%0ALine2") == "Line1\nLine2"
 
     # 3. Disallow control character
     try:
-        urlDecode("Line1%0ALine2", disallowAllNonPrintables=True)
+        urlDecode("Line1%0ALine2", allowedNonPrintables=None)
         assert False, "Should have rejected newline"
     except ValueError:
         pass
