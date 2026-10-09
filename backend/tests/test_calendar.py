@@ -28,6 +28,7 @@ def test_connect_requires_google_configuration():
 @patch("app.routes.calendar.Flow.from_client_config")
 def test_connect_redirects_to_google_and_sets_state_cookie(from_client_config):
     flow = Mock()
+    flow.code_verifier = "test-code-verifier"
     flow.authorization_url.return_value = ("https://accounts.google.com/test", "state")
     from_client_config.return_value = flow
 
@@ -43,6 +44,7 @@ def test_connect_redirects_to_google_and_sets_state_cookie(from_client_config):
 def test_callback_rejects_an_invalid_state():
     with TestClient(create_app(calendar_settings())) as client:
         client.cookies.set("wristly_calendar_state", "expected")
+        client.cookies.set("wristly_calendar_verifier", "test-code-verifier")
         response = client.get(
             "/api/calendar/callback?state=wrong&code=test-code",
         )
@@ -69,6 +71,7 @@ def test_callback_returns_upcoming_events(from_client_config, build):
 
     with TestClient(create_app(calendar_settings())) as client:
         client.cookies.set("wristly_calendar_state", "expected")
+        client.cookies.set("wristly_calendar_verifier", "test-code-verifier")
         response = client.get(
             "/api/calendar/callback?state=expected&code=test-code"
         )
@@ -95,6 +98,7 @@ def test_callback_returns_an_empty_list_when_calendar_is_empty(
 
     with TestClient(create_app(calendar_settings())) as client:
         client.cookies.set("wristly_calendar_state", "expected")
+        client.cookies.set("wristly_calendar_verifier", "test-code-verifier")
         response = client.get(
             "/api/calendar/callback?state=expected&code=test-code"
         )
@@ -111,6 +115,7 @@ def test_callback_handles_denied_permission(from_client_config):
 
     with TestClient(create_app(calendar_settings())) as client:
         client.cookies.set("wristly_calendar_state", "expected")
+        client.cookies.set("wristly_calendar_verifier", "test-code-verifier")
         response = client.get(
             "/api/calendar/callback?state=expected&code=test-code"
         )

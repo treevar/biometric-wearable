@@ -1,7 +1,8 @@
 """Google Calendar connection routes."""
 
-from datetime import datetime, timezone
+import logging
 import secrets
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
@@ -12,9 +13,11 @@ from oauthlib.oauth2 import OAuth2Error
 
 
 router = APIRouter(prefix="/api/calendar", tags=["calendar"])
+logger = logging.getLogger(__name__)
 
 CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
 STATE_COOKIE = "wristly_calendar_state"
+VERIFIER_COOKIE = "wristly_calendar_verifier"
 
 
 def _client_config(settings) -> dict:
@@ -62,6 +65,13 @@ def connect_calendar(request: Request) -> RedirectResponse:
         samesite="lax",
         max_age=600,
     )
+    response.set_cookie(
+        VERIFIER_COOKIE,
+        flow.code_verifier,
+        httponly=True,
+        samesite="lax",
+        max_age=600,
+    )
     return response
 
 
@@ -70,19 +80,28 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
     """Finish Google approval and return upcoming events for initial testing."""
     settings = _require_calendar_settings(request)
     expected_state = request.cookies.get(STATE_COOKIE)
-    if not expected_state or not secrets.compare_digest(state, expected_state):
+    code_verifier = request.cookies.get(VERIFIER_COOKIE)
+    if (
+        not expected_state
+        or not code_verifier
+        or not secrets.compare_digest(state, expected_state)
+    ):
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Invalid calendar connection state",
         )
 
     flow = Flow.from_client_config(
-        _client_config(settings), scopes=[CALENDAR_SCOPE], state=state
+        _client_config(settings),
+        scopes=[CALENDAR_SCOPE],
+        state=state,
+        code_verifier=code_verifier,
     )
     flow.redirect_uri = settings.google_redirect_uri
     try:
         flow.fetch_token(code=code)
     except OAuth2Error as error:
+        logger.exception("Google Calendar token exchange failed")
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Google Calendar permission was denied or expired",
@@ -124,4 +143,5 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
         }
     )
     response.delete_cookie(STATE_COOKIE)
+    response.delete_cookie(VERIFIER_COOKIE)
     return response
