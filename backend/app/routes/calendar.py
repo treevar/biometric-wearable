@@ -7,6 +7,8 @@ from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
+from googleapiclient.errors import HttpError
+from oauthlib.oauth2 import OAuth2Error
 
 
 router = APIRouter(prefix="/api/calendar", tags=["calendar"])
@@ -78,20 +80,32 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
         _client_config(settings), scopes=[CALENDAR_SCOPE], state=state
     )
     flow.redirect_uri = settings.google_redirect_uri
-    flow.fetch_token(code=code)
+    try:
+        flow.fetch_token(code=code)
+    except OAuth2Error as error:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google Calendar permission was denied or expired",
+        ) from error
 
-    calendar = build("calendar", "v3", credentials=flow.credentials)
-    result = (
-        calendar.events()
-        .list(
-            calendarId="primary",
-            timeMin=datetime.now(timezone.utc).isoformat(),
-            maxResults=10,
-            singleEvents=True,
-            orderBy="startTime",
+    try:
+        calendar = build("calendar", "v3", credentials=flow.credentials)
+        result = (
+            calendar.events()
+            .list(
+                calendarId="primary",
+                timeMin=datetime.now(timezone.utc).isoformat(),
+                maxResults=10,
+                singleEvents=True,
+                orderBy="startTime",
+            )
+            .execute()
         )
-        .execute()
-    )
+    except HttpError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Google Calendar is temporarily unavailable",
+        ) from error
     events = [
         {
             "name": event.get("summary", "Untitled event"),
