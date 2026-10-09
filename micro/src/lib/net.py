@@ -1,19 +1,30 @@
 import network
 import time
-import json
 import sys
-import asyncio
 import ubinascii
 from util import randStr
-from micropyserver import MicroPyServer
+from config import netCfg
+from util import randStr
+from dns import MicroDNSSrv as DNSServer
 #Network Related Functions
 
 # Add fn to turn on radio, send data, and shutoff radio
 DEF_SSID = "BioWear{}"
-WIFI_CRED_FILE = "wifi_creds.json"
 
 apInt = network.WLAN(network.AP_IF)
 staInt = network.WLAN(network.STA_IF)
+
+dnsServer = DNSServer()
+
+# Initialize net cfg with default values
+def initNetCfg(pswd: str | None = None):
+    if(not netCfg.get("ap_ssid")):
+        netCfg.set("ap_ssid", DEF_SSID.format(getLast4Mac(network.AP_IF)), False)
+    if(not netCfg.get("ap_pswd")):
+        netCfg.set("ap_pswd", pswd if pswd else randStr(8), False)
+    if(not netCfg.get("ap_ip")):
+        netCfg.set("ap_ip", "192.168.1.1", False)
+    netCfg.save()
 
 ALLOWED_ENCODINGS = ("ascii", "utf-8")
 # Decodes a URL encoded string
@@ -68,14 +79,22 @@ def getLast4Mac(interface: int) -> str:
     return getMac(interface)[-4:].upper()
 
 #Start own AP
-def startAP(ssid: str | None = None, pswd: str | None = None, timeout_ms:int = 5000) -> tuple[str, str]:
+def startAP(ssid: str | None = None, pswd: str | None = None) -> tuple[str, str]:
     if(ssid == None):
-        ssid = DEF_SSID.format(getLast4Mac(network.AP_IF))
+        ssid = netCfg.get("ap_ssid")
+        if(not ssid):
+            ssid = DEF_SSID.format(getLast4Mac(network.AP_IF))
     if(pswd == None):
-        pswd = randStr()
+        pswd = netCfg.get("ap_pswd")
+        if(not pswd):
+            pswd = randStr(8)
+    ipaddr = netCfg.get("ap_ip")
+    if(not ipaddr):
+        netCfg.set("ap_ip", "192.168.1.1")
+        ipaddr = "192.168.1.1"
     apInt.active(True)
     apInt.config(ssid=ssid, key=pswd, security=network.AUTH_WPA2_WPA3_PSK)
-    apInt.ifconfig(("192.168.1.1", "255.255.255.0", "192.168.1.1", "192.168.1.1"))
+    apInt.ifconfig((ipaddr, "255.255.255.0", ipaddr, ipaddr))
     return (ssid, pswd)
 
 def stopAp():
@@ -110,3 +129,9 @@ def stopSta():
             except OSError:
                 pass
         staInt.active(False)
+
+def startCaptiveDNS() -> bool:
+    ipaddr = netCfg.get("ap_ip", "192.168.1.1")
+    if(not dnsServer._domList):
+        dnsServer.SetDomainsList({"*" : ipaddr})
+    return dnsServer.Start()
