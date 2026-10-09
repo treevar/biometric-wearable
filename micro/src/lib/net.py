@@ -58,24 +58,6 @@ def urlDecode(url: str, maxLength: int = 512, outEncoding:str = "ascii", allowed
     except (UnicodeError, ValueError) as e:
         raise ValueError(f"Error decoding final string as {outEncoding}: {e}")
 
-def getSavedWifiCreds() -> tuple[str, str] | None:
-    try:
-        with open(WIFI_CRED_FILE, "r") as f:
-            config = json.load(f)
-            return config.get("ssid"), config.get("paswd")
-    except (OSError, ValueError):
-        # File doesn't exist or is corrupted
-        return None
-
-def saveWifiCred(ssid, password):
-    config = {
-        "ssid": ssid,
-        "paswd": password
-    }
-    with open(WIFI_CRED_FILE, "w") as f:
-        json.dump(config, f)
-    print("Wi-Fi credentials saved successfully.")
-
 def getMac(interface: int) -> str:
     inter = network.WLAN(interface)
     macBytes = inter.config('mac')
