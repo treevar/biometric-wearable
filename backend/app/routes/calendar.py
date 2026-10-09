@@ -20,7 +20,12 @@ router = APIRouter(prefix="/api/calendar", tags=["calendar"])
 logger = logging.getLogger(__name__)
 
 CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
-GOOGLE_SCOPES = ["openid", "email", "profile", CALENDAR_SCOPE]
+GOOGLE_SCOPES = [
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+    CALENDAR_SCOPE,
+]
 STATE_COOKIE = "wristly_calendar_state"
 VERIFIER_COOKIE = "wristly_calendar_verifier"
 
