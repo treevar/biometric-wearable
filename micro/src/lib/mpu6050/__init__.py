@@ -4,8 +4,9 @@
 # and https://github.com/CoreElectronics/CE-PiicoDev-MPU6050-MicroPython-Module
 
 from math import sqrt, atan2
-from machine import Pin, SoftI2C
+from machine import Pin, I2C, SoftI2C
 from time import sleep_ms
+from typing import Literal
 
 error_msg = "\nError \n"
 i2c_err_str = "ESP32 could not communicate with module at address 0x{:02X}, check wiring"
@@ -52,7 +53,10 @@ _maxFails = 3
 # Address
 _MPU6050_ADDRESS = 0x68
 
-def signedIntFromBytes(x, endian="big"):
+#Literal typing
+_ENDIAN_TYPES = Literal["little", "big"]
+
+def signedIntFromBytes(x, endian: _ENDIAN_TYPES = "big"):
     y = int.from_bytes(x, endian)
     if (y >= 0x8000):
         return -((65535 - y) + 1)
@@ -61,7 +65,7 @@ def signedIntFromBytes(x, endian="big"):
     
 
 class MPU6050(object):     
-    def __init__(self, i2c, bus=None, freq=None, sda=None, scl=None, addr=_MPU6050_ADDRESS):
+    def __init__(self, i2c: I2C | SoftI2C, addr=_MPU6050_ADDRESS):
         # Checks any erorr would happen with I2C communication protocol.
         self._failCount = 0
         self._terminatingFailCount = 0
@@ -90,24 +94,31 @@ class MPU6050(object):
         self._accel_range = self.get_accel_range(True)
         self._gyro_range = self.get_gyro_range(True)
 
+    @classmethod
+    def frompins(cls, scl: Pin, sda: Pin, freq=400000, softmode=False):
+        if not softmode:
+            i2c = I2C(scl=scl, sda=sda, freq=freq)
+        else:
+            i2c = SoftI2C(scl=scl, sda=sda, freq=freq)
+        return cls(i2c)
+
     def _readData(self, register):
         failCount = 0
         while failCount < _maxFails:
             try:
                 sleep_ms(10)
                 data = self.i2c.readfrom_mem(self.addr, register, 6)
-                break
+                x = signedIntFromBytes(data[0:2])
+                y = signedIntFromBytes(data[2:4])
+                z = signedIntFromBytes(data[4:6])
+                return {"x": x, "y": y, "z": z}
             except:
                 failCount = failCount + 1
                 self._failCount = self._failCount + 1
-                if failCount >= _maxFails:
-                    self._terminatingFailCount = self._terminatingFailCount + 1
-                    print(i2c_err_str.format(self.addr))
-                    return {"x": float("NaN"), "y": float("NaN"), "z": float("NaN")} 
-        x = signedIntFromBytes(data[0:2])
-        y = signedIntFromBytes(data[2:4])
-        z = signedIntFromBytes(data[4:6])
-        return {"x": x, "y": y, "z": z}
+
+        self._terminatingFailCount = self._terminatingFailCount + 1
+        print(i2c_err_str.format(self.addr))
+        return {"x": float("NaN"), "y": float("NaN"), "z": float("NaN")} 
 
     # Reads the temperature from the onboard temperature sensor of the MPU-6050.
     # Returns the temperature [degC].
@@ -150,10 +161,10 @@ class MPU6050(object):
 
     # Reads and returns the AcX, AcY and AcZ values from the accelerometer.
     # Returns dictionary data in g or m/s^2 (g=False)
-    def read_accel_data(self, g = False):         
+    def read_accel_data(self, g = False) -> dict[str, float]: 
         accel_data = self._readData(_ACCEL_XOUT0)
         accel_range = self._accel_range
-        scaler = None
+
         if accel_range == _ACC_RNG_2G:
             scaler = _ACC_SCLR_2G
         elif accel_range == _ACC_RNG_4G:
@@ -166,17 +177,18 @@ class MPU6050(object):
             print("Unkown range - scaler set to _ACC_SCLR_2G")
             scaler = _ACC_SCLR_2G
 
-        x = accel_data["x"] / scaler
-        y = accel_data["y"] / scaler
-        z = accel_data["z"] / scaler
+        temp = {
+            "x": accel_data["x"] / scaler, 
+            "y": accel_data["y"] / scaler, 
+            "z": accel_data["z"] / scaler
+        }
 
-        if g is True:
-            return {"x": x, "y": y, "z": z}
-        elif g is False:
-            x = x * _GRAVITIY_MS2
-            y = y * _GRAVITIY_MS2
-            z = z * _GRAVITIY_MS2
-            return {"x": x, "y": y, "z": z}
+        if g is False:
+            temp["x"] = temp["x"] * _GRAVITIY_MS2
+            temp["y"] = temp["y"] * _GRAVITIY_MS2
+            temp["z"] = temp["z"] * _GRAVITIY_MS2
+
+        return temp
 
     def read_accel_abs(self, g=False):
         d=self.read_accel_data(g)

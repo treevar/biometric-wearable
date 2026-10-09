@@ -1,1 +1,2 @@
 For basic test scripts to verify hardware functionality among other things
+They are not intended to be used as automated tests, only to verify that hardware was wired correctly and libraries are working
