@@ -53,10 +53,18 @@ def test_callback_rejects_an_invalid_state():
     assert response.json() == {"detail": "Invalid calendar connection state"}
 
 
+@patch("app.routes.calendar._save_google_connection", return_value=7)
+@patch(
+    "app.routes.calendar._google_identity",
+    return_value={"sub": "123", "email": "student@example.com", "name": "Student"},
+)
 @patch("app.routes.calendar.build")
 @patch("app.routes.calendar.Flow.from_client_config")
-def test_callback_returns_upcoming_events(from_client_config, build):
+def test_callback_returns_upcoming_events(
+    from_client_config, build, google_identity, save_connection
+):
     flow = Mock()
+    flow.credentials.refresh_token = "refresh-token"
     from_client_config.return_value = flow
     execute = build.return_value.events.return_value.list.return_value.execute
     execute.return_value = {
@@ -77,6 +85,12 @@ def test_callback_returns_upcoming_events(from_client_config, build):
         )
 
     assert response.status_code == 200
+    assert response.json()["status"] == "connected"
+    assert response.json()["user"] == {
+        "user_id": 7,
+        "email": "student@example.com",
+        "name": "Student",
+    }
     assert response.json()["events"] == [
         {
             "name": "Capstone meeting",
@@ -86,12 +100,19 @@ def test_callback_returns_upcoming_events(from_client_config, build):
     ]
 
 
+@patch("app.routes.calendar._save_google_connection", return_value=7)
+@patch(
+    "app.routes.calendar._google_identity",
+    return_value={"sub": "123", "email": "student@example.com"},
+)
 @patch("app.routes.calendar.build")
 @patch("app.routes.calendar.Flow.from_client_config")
 def test_callback_returns_an_empty_list_when_calendar_is_empty(
-    from_client_config, build
+    from_client_config, build, google_identity, save_connection
 ):
-    from_client_config.return_value = Mock()
+    flow = Mock()
+    flow.credentials.refresh_token = "refresh-token"
+    from_client_config.return_value = flow
     build.return_value.events.return_value.list.return_value.execute.return_value = {
         "items": []
     }

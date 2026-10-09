@@ -43,5 +43,5 @@ class Config:
         self._lock.release()
         return val
 
-wifiCfg = Config("wifi.json")
+netCfg = Config("net.json")
 genCfg = Config()
