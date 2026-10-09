@@ -1,6 +1,7 @@
 from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
+from oauthlib.oauth2 import OAuth2Error
 
 from app.config import Settings
 from app.main import create_app
@@ -27,6 +28,7 @@ def test_connect_requires_google_configuration():
 @patch("app.routes.calendar.Flow.from_client_config")
 def test_connect_redirects_to_google_and_sets_state_cookie(from_client_config):
     flow = Mock()
+    flow.code_verifier = "test-code-verifier"
     flow.authorization_url.return_value = ("https://accounts.google.com/test", "state")
     from_client_config.return_value = flow
 
@@ -41,10 +43,84 @@ def test_connect_redirects_to_google_and_sets_state_cookie(from_client_config):
 
 def test_callback_rejects_an_invalid_state():
     with TestClient(create_app(calendar_settings())) as client:
+        client.cookies.set("wristly_calendar_state", "expected")
+        client.cookies.set("wristly_calendar_verifier", "test-code-verifier")
         response = client.get(
             "/api/calendar/callback?state=wrong&code=test-code",
-            cookies={"wristly_calendar_state": "expected"},
         )
 
     assert response.status_code == 400
     assert response.json() == {"detail": "Invalid calendar connection state"}
+
+
+@patch("app.routes.calendar.build")
+@patch("app.routes.calendar.Flow.from_client_config")
+def test_callback_returns_upcoming_events(from_client_config, build):
+    flow = Mock()
+    from_client_config.return_value = flow
+    execute = build.return_value.events.return_value.list.return_value.execute
+    execute.return_value = {
+        "items": [
+            {
+                "summary": "Capstone meeting",
+                "start": {"dateTime": "2026-10-10T14:00:00-05:00"},
+                "end": {"dateTime": "2026-10-10T15:00:00-05:00"},
+            }
+        ]
+    }
+
+    with TestClient(create_app(calendar_settings())) as client:
+        client.cookies.set("wristly_calendar_state", "expected")
+        client.cookies.set("wristly_calendar_verifier", "test-code-verifier")
+        response = client.get(
+            "/api/calendar/callback?state=expected&code=test-code"
+        )
+
+    assert response.status_code == 200
+    assert response.json()["events"] == [
+        {
+            "name": "Capstone meeting",
+            "start": "2026-10-10T14:00:00-05:00",
+            "end": "2026-10-10T15:00:00-05:00",
+        }
+    ]
+
+
+@patch("app.routes.calendar.build")
+@patch("app.routes.calendar.Flow.from_client_config")
+def test_callback_returns_an_empty_list_when_calendar_is_empty(
+    from_client_config, build
+):
+    from_client_config.return_value = Mock()
+    build.return_value.events.return_value.list.return_value.execute.return_value = {
+        "items": []
+    }
+
+    with TestClient(create_app(calendar_settings())) as client:
+        client.cookies.set("wristly_calendar_state", "expected")
+        client.cookies.set("wristly_calendar_verifier", "test-code-verifier")
+        response = client.get(
+            "/api/calendar/callback?state=expected&code=test-code"
+        )
+
+    assert response.status_code == 200
+    assert response.json()["events"] == []
+
+
+@patch("app.routes.calendar.Flow.from_client_config")
+def test_callback_handles_denied_permission(from_client_config):
+    flow = Mock()
+    flow.fetch_token.side_effect = OAuth2Error("permission denied")
+    from_client_config.return_value = flow
+
+    with TestClient(create_app(calendar_settings())) as client:
+        client.cookies.set("wristly_calendar_state", "expected")
+        client.cookies.set("wristly_calendar_verifier", "test-code-verifier")
+        response = client.get(
+            "/api/calendar/callback?state=expected&code=test-code"
+        )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": "Google Calendar permission was denied or expired"
+    }

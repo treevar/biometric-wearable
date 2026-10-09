@@ -24,7 +24,7 @@ fi
 source .venv/bin/activate
 #Install build tools
 pip install --upgrade pip
-pip install -q -e ".[dev]"
+pip install -e ".[dev]"
 
 #Install esp32c3 stubs
 if [[ ! -d "$STUB_LOC" ]]; then
