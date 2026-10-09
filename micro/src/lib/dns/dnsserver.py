@@ -16,7 +16,7 @@ class MicroDNSSrv :
 
     def Create(domainsList) :
         mds = MicroDNSSrv()
-        if mds.SetDomainsList(domainsList) and mds.Start() :
+        if mds.SetDomainsList(domainsList):
             return mds
         return None
 
