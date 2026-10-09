@@ -4,7 +4,7 @@ import json
 import sys
 import asyncio
 import ubinascii
-import random
+from util import randStr
 from micropyserver import MicroPyServer
 #Network Related Functions
 
@@ -14,6 +14,49 @@ WIFI_CRED_FILE = "wifi_creds.json"
 
 apInt = network.WLAN(network.AP_IF)
 staInt = network.WLAN(network.STA_IF)
+
+ALLOWED_ENCODINGS = ("ascii", "utf-8")
+# Decodes a URL encoded string
+# default allowed non printables are Tab, LF, CR
+def urlDecode(url: str, maxLength: int = 512, outEncoding:str = "ascii", allowedNonPrintables: "tuple[int, ...] | None" = (9, 10, 13)) -> str:
+    if(not url): # Empty str
+        return ""
+    if(outEncoding not in ALLOWED_ENCODINGS):
+        raise ValueError(f"Unsupported encoding type, allowed are {ALLOWED_ENCODINGS}")
+    if(len(url) > maxLength):
+        raise ValueError(f"Data exceeded the maximum length of {maxLength}")
+    
+    length = len(url)
+    data = bytearray()
+    i = 0
+
+    maxVal = 255 if outEncoding == "utf-8" else 127
+    
+    while(i < length):
+        char = url[i]
+        
+        if(char == '%'):
+            try:
+                byteVal = int(url[i+1:i+3], 16)
+                i += 3
+            except (ValueError, IndexError):
+                raise ValueError(f"Malformed encoding at index {i}")
+        else:
+            if char == '+':
+                byteVal = 32  # Space
+            else:
+                byteVal = ord(char)
+            i += 1
+
+        # 32 is first printable ascii char (' ')
+        if((31 < byteVal <= maxVal) or (allowedNonPrintables and byteVal in allowedNonPrintables)): # Valid printable ascii chars
+            data.append(byteVal)
+        else: # Invalid data
+            raise ValueError(f"Disallowed byteVal ({byteVal}) encountered around index {i-1}")
+    try:        
+        return data.decode(outEncoding)
+    except (UnicodeError, ValueError) as e:
+        raise ValueError(f"Error decoding final string as {outEncoding}: {e}")
 
 def getSavedWifiCreds() -> tuple[str, str] | None:
     try:
@@ -42,20 +85,15 @@ def getMac(interface: int) -> str:
 def getLast4Mac(interface: int) -> str:
     return getMac(interface)[-4:].upper()
 
-
-def randStr(length=8):
-    alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
-    return ''.join(random.choice(alphabet) for _ in range(length))
-
 #Start own AP
-def startAP(ssid: str | None = None, pswd: str | None = None) -> tuple[str, str]:
+def startAP(ssid: str | None = None, pswd: str | None = None, timeout_ms:int = 5000) -> tuple[str, str]:
     if(ssid == None):
         ssid = DEF_SSID.format(getLast4Mac(network.AP_IF))
     if(pswd == None):
         pswd = randStr()
+    apInt.active(True)
     apInt.config(ssid=ssid, key=pswd, security=network.AUTH_WPA2_WPA3_PSK)
     apInt.ifconfig(("192.168.1.1", "255.255.255.0", "192.168.1.1", "192.168.1.1"))
-    apInt.active(True)
     return (ssid, pswd)
 
 def stopAp():
@@ -82,5 +120,11 @@ def connectToWifi(ssid: str, paswd: str, timeout: int = 10000) -> int:
     print()
     return staInt.status()
 
-def disconnectFromWifi():
-    staInt.disconnect()
+def stopSta():
+    if staInt.active():
+        if staInt.isconnected():
+            try:
+                staInt.disconnect()
+            except OSError:
+                pass
+        staInt.active(False)

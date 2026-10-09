@@ -3,6 +3,8 @@ import network
 import _thread
 from micropyserver import MicroPyServer
 from config import wifiCfg
+from net import urlDecode, apInt, staInt
+import time
 
 HTML_CONFIG_PAGE = """<!DOCTYPE html>
 <html>
@@ -20,7 +22,7 @@ button{background:#007BFF;color:#fff;border:0;padding:10px;width:100%;border-rad
 <form action="/submit" method="POST">
 <h3>Wi-Fi Setup</h3>
 <input type="text" name="ssid" placeholder="Network SSID" required>
-<input type="password" name="password" placeholder="Password" required>
+<input type="password" name="pswd" placeholder="Password" required>
 <button type="submit">Connect</button>
 </form>
 </body>
@@ -38,7 +40,7 @@ class WebServer:
     def __init__(self, port=80):
         self.server = MicroPyServer(port=port)
         self.server.add_route("/", lambda req: self.defHandler(req))
-        self.server.add_route("/submit", lambda req: self.submitHandler(req))
+        self.server.add_route("/submit", lambda req: self.submitHandler(req), "POST")
         self._active = False
     def _createResHeader(self, status:str=HTTP_RES_OK, contentType:str=HTTP_CONTENT_TEXT) -> str:
         return "HTTP/{} {}\r\nContent-Type: {}\r\n\r\n".format(HTTP_VER, status, contentType)
@@ -68,8 +70,10 @@ class WebServer:
         for pair in body.split("&"):
             if "=" in pair:
                 key, val = pair.split("=", 1)
-                # Basic URL decoding for spaces/special characters (+ to space, etc.)
-                val = val.replace("+", " ").replace("%20", " ")
+                try:
+                    val = urlDecode(val, allowedNonPrintables=None)
+                except ValueError as e:
+                    print(f"Error decoding: {e}")
                 params[key] = val
         ssid = params.get("ssid")
         pswd = params.get("pswd")
@@ -81,18 +85,20 @@ class WebServer:
 
         header = self._createResHeader()
         self.server.send(header)
-        self.server.send("Trying to connect to interface...")
-        if(self.server._connect): #Close connection as connecting to wifi can take a bit
-            self.server._connect.close() 
-        self.server.stop()
+        self.server.send("Trying to connect to interface...") 
+        self.server.stop() #Close connection as connecting to wifi can take a bit
+        net.stopAp()
         if(pswd == None): #Could be an open network
             pswd = ""
         print("Connecting to ssid: '{}', paswd: '{}'".format(ssid, pswd))
         conStat = net.connectToWifi(ssid, pswd)
         if(conStat != network.STAT_GOT_IP):
-            print("Failed connecting to wifi")
+            print("Failed connecting to wifi, restarting AP")
+            net.stopSta()
+            net.startAP(pswd="12345678")
+            self.server.start()
         else:
             wifiCfg.set("ssid", ssid, save=False)
             wifiCfg.set("pswd", pswd)
-            print("Connected to wifi with ip: ", network.WLAN(network.STA_IF).ipconfig("addr4"))
+            print("Connected to wifi with ip: ", staInt.ipconfig("addr4"))
 
