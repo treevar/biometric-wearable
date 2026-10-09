@@ -105,7 +105,7 @@ CREATE TABLE "FatigueScore" (
 CREATE TABLE "Calendar" (
     calendar_id SERIAL PRIMARY KEY,
     user_id INT NOT NULL UNIQUE,
-    google_email VARCHAR(100),
+    google_email VARCHAR(254),
     refresh_token_encrypted TEXT,
     FOREIGN KEY (user_id) REFERENCES "User"(user_id)
 );
