@@ -23,6 +23,7 @@ class Settings(BaseSettings):
     google_client_id: str | None = None
     google_client_secret: SecretStr | None = None
     google_redirect_uri: str = "http://127.0.0.1:8000/api/calendar/callback"
+    calendar_token_encryption_key: SecretStr | None = None
 
     @property
     def database_configured(self) -> bool:

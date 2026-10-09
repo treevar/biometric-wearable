@@ -4,18 +4,28 @@ import logging
 import secrets
 from datetime import datetime, timezone
 
+from cryptography.fernet import Fernet
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
+from google.auth.transport.requests import Request as GoogleRequest
+from google.oauth2 import id_token as google_id_token
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 from oauthlib.oauth2 import OAuth2Error
+from sqlalchemy import text
 
 
 router = APIRouter(prefix="/api/calendar", tags=["calendar"])
 logger = logging.getLogger(__name__)
 
 CALENDAR_SCOPE = "https://www.googleapis.com/auth/calendar.readonly"
+GOOGLE_SCOPES = [
+    "openid",
+    "https://www.googleapis.com/auth/userinfo.email",
+    "https://www.googleapis.com/auth/userinfo.profile",
+    CALENDAR_SCOPE,
+]
 STATE_COOKIE = "wristly_calendar_state"
 VERIFIER_COOKIE = "wristly_calendar_verifier"
 
@@ -42,13 +52,97 @@ def _require_calendar_settings(request: Request):
     return settings
 
 
+def _google_identity(credentials, client_id: str) -> dict:
+    """Verify Google's identity token and return its user information."""
+    if not credentials.id_token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google did not return account information",
+        )
+    return google_id_token.verify_oauth2_token(
+        credentials.id_token, GoogleRequest(), client_id
+    )
+
+
+def _save_google_connection(databases, settings, identity: dict, refresh_token: str) -> int:
+    """Create or update the Google user and encrypted calendar connection."""
+    if databases is None or settings.calendar_token_encryption_key is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Calendar saving is not configured",
+        )
+
+    google_user_id = identity.get("sub")
+    email = identity.get("email")
+    if not google_user_id or not email or not refresh_token:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Google did not return the information needed to save this account",
+        )
+
+    encrypted_token = Fernet(
+        settings.calendar_token_encryption_key.get_secret_value().encode()
+    ).encrypt(refresh_token.encode()).decode()
+    username = f"google_{google_user_id[-20:]}"
+
+    with databases.user_accounts.begin() as connection:
+        user_id = connection.execute(
+            text(
+                'SELECT user_id FROM "User" '
+                "WHERE google_user_id = :google_user_id OR email = :email "
+                "ORDER BY CASE WHEN google_user_id = :google_user_id THEN 0 ELSE 1 END "
+                "LIMIT 1"
+            ),
+            {"google_user_id": google_user_id, "email": email},
+        ).scalar_one_or_none()
+
+        if user_id is None:
+            user_id = connection.execute(
+                text(
+                    'INSERT INTO "User" (username, google_user_id, email) '
+                    "VALUES (:username, :google_user_id, :email) RETURNING user_id"
+                ),
+                {
+                    "username": username,
+                    "google_user_id": google_user_id,
+                    "email": email,
+                },
+            ).scalar_one()
+        else:
+            connection.execute(
+                text(
+                    'UPDATE "User" SET google_user_id = :google_user_id, email = :email '
+                    "WHERE user_id = :user_id"
+                ),
+                {
+                    "user_id": user_id,
+                    "google_user_id": google_user_id,
+                    "email": email,
+                },
+            )
+
+        connection.execute(
+            text(
+                'INSERT INTO "Calendar" '
+                "(user_id, google_email, refresh_token_encrypted) "
+                "VALUES (:user_id, :email, :token) "
+                "ON CONFLICT (user_id) DO UPDATE SET "
+                "google_email = EXCLUDED.google_email, "
+                "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted"
+            ),
+            {"user_id": user_id, "email": email, "token": encrypted_token},
+        )
+
+    return user_id
+
+
 @router.get("/connect")
 def connect_calendar(request: Request) -> RedirectResponse:
     """Send the user to Google to approve read-only calendar access."""
     settings = _require_calendar_settings(request)
     state_value = secrets.token_urlsafe(32)
     flow = Flow.from_client_config(
-        _client_config(settings), scopes=[CALENDAR_SCOPE], state=state_value
+        _client_config(settings), scopes=GOOGLE_SCOPES, state=state_value
     )
     flow.redirect_uri = settings.google_redirect_uri
     authorization_url, _ = flow.authorization_url(
@@ -93,7 +187,7 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
 
     flow = Flow.from_client_config(
         _client_config(settings),
-        scopes=[CALENDAR_SCOPE],
+        scopes=GOOGLE_SCOPES,
         state=state,
         code_verifier=code_verifier,
     )
@@ -106,6 +200,14 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Google Calendar permission was denied or expired",
         ) from error
+
+    identity = _google_identity(flow.credentials, settings.google_client_id)
+    user_id = _save_google_connection(
+        request.app.state.databases,
+        settings,
+        identity,
+        flow.credentials.refresh_token,
+    )
 
     try:
         calendar = build("calendar", "v3", credentials=flow.credentials)
@@ -137,9 +239,14 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
     ]
     response = JSONResponse(
         {
-            "status": "connected_for_testing",
+            "status": "connected",
+            "user": {
+                "user_id": user_id,
+                "email": identity["email"],
+                "name": identity.get("name"),
+            },
             "events": events,
-            "message": "The connection is not saved yet.",
+            "message": "Google account and calendar connection saved.",
         }
     )
     response.delete_cookie(STATE_COOKIE)
