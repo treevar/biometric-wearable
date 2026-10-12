@@ -1,6 +1,8 @@
 -- 1. User Table
 CREATE TABLE "User" (
     user_id SERIAL PRIMARY KEY,
+    google_user_id CHAR(21) UNIQUE,
+    email VARCHAR(254) NOT NULL UNIQUE,
     username VARCHAR(50) NOT NULL UNIQUE,
     password_hash VARCHAR(255),
     password_salt VARCHAR(255),

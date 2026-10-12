@@ -2,7 +2,7 @@ import net
 import network
 import _thread
 from micropyserver import MicroPyServer
-from config import wifiCfg
+from config import netCfg
 from net import urlDecode, apInt, staInt
 import time
 
@@ -44,16 +44,21 @@ class WebServer:
         self._active = False
     def _createResHeader(self, status:str=HTTP_RES_OK, contentType:str=HTTP_CONTENT_TEXT) -> str:
         return "HTTP/{} {}\r\nContent-Type: {}\r\n\r\n".format(HTTP_VER, status, contentType)
+    def _startServerWithDNS(self):
+        if( not net.startCaptiveDNS()):
+            print("Error starting DNS")
+        self.server.start()
     def start(self):
         if(self._active): return
         try:
-            _thread.start_new_thread(self.server.start, ())
+            _thread.start_new_thread(self._startServerWithDNS, ())
             self._active = True
         except Exception as e:
             print("Failed starting web server: {}".format(e))
     def stop(self):
         self._active = False
         self.server.stop()
+        net.dnsServer.Stop()
     def defHandler(self, req):
         header = self._createResHeader(contentType=HTTP_CONTENT_HTML)
         self.server.send(header)
@@ -98,7 +103,7 @@ class WebServer:
             net.startAP(pswd="12345678")
             self.server.start()
         else:
-            wifiCfg.set("ssid", ssid, save=False)
-            wifiCfg.set("pswd", pswd)
+            netCfg.set("ssid", ssid, save=False)
+            netCfg.set("pswd", pswd)
             print("Connected to wifi with ip: ", staInt.ipconfig("addr4"))
 
