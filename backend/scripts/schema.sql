@@ -5,9 +5,7 @@ CREATE TABLE "User" (
     email VARCHAR(254) NOT NULL UNIQUE,
     username VARCHAR(50) NOT NULL UNIQUE,
     password_hash VARCHAR(255),
-    password_salt VARCHAR(255),
-    google_user_id VARCHAR(255) UNIQUE,
-    email VARCHAR(254) NOT NULL UNIQUE
+    password_salt VARCHAR(255)
 );
 
 -- 2. UserProfile Table
