@@ -4,10 +4,12 @@ import logging
 import secrets
 from datetime import datetime, timezone
 
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 from fastapi import APIRouter, HTTPException, Request, status
 from fastapi.responses import JSONResponse, RedirectResponse
+from google.auth.exceptions import RefreshError
 from google.auth.transport.requests import Request as GoogleRequest
+from google.oauth2.credentials import Credentials
 from google.oauth2 import id_token as google_id_token
 from google_auth_oauthlib.flow import Flow
 from googleapiclient.discovery import build
@@ -28,6 +30,7 @@ GOOGLE_SCOPES = [
 ]
 STATE_COOKIE = "wristly_calendar_state"
 VERIFIER_COOKIE = "wristly_calendar_verifier"
+SESSION_COOKIE = "wristly_session"
 
 
 def _client_config(settings) -> dict:
@@ -67,6 +70,92 @@ def _google_identity(credentials, client_id: str) -> dict:
     )
 
 
+def _fernet(settings) -> Fernet:
+    if settings.calendar_token_encryption_key is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Calendar saving is not configured",
+        )
+    return Fernet(settings.calendar_token_encryption_key.get_secret_value().encode())
+
+
+def _session_user_id(request: Request, settings) -> int:
+    session = request.cookies.get(SESSION_COOKIE)
+    if not session:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sign in with Google first",
+        )
+    try:
+        return int(_fernet(settings).decrypt(session.encode()).decode())
+    except (InvalidToken, ValueError) as error:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sign in with Google again",
+        ) from error
+
+
+def _load_saved_credentials(databases, settings, user_id: int) -> Credentials:
+    if databases is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database connection is not configured",
+        )
+    with databases.user_accounts.connect() as connection:
+        encrypted_token = connection.execute(
+            text(
+                'SELECT refresh_token_encrypted FROM "Calendar" '
+                "WHERE user_id = :user_id"
+            ),
+            {"user_id": user_id},
+        ).scalar_one_or_none()
+    if not encrypted_token:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="No Google Calendar connection was found",
+        )
+    try:
+        refresh_token = _fernet(settings).decrypt(encrypted_token.encode()).decode()
+    except InvalidToken as error:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="The saved calendar connection could not be read",
+        ) from error
+    return Credentials(
+        token=None,
+        refresh_token=refresh_token,
+        token_uri="https://oauth2.googleapis.com/token",
+        client_id=settings.google_client_id,
+        client_secret=settings.google_client_secret.get_secret_value(),
+        scopes=GOOGLE_SCOPES,
+    )
+
+
+def _upcoming_events(credentials) -> list[dict]:
+    calendar = build("calendar", "v3", credentials=credentials)
+    result = (
+        calendar.events()
+        .list(
+            calendarId="primary",
+            timeMin=datetime.now(timezone.utc).isoformat(),
+            maxResults=10,
+            singleEvents=True,
+            orderBy="startTime",
+        )
+        .execute()
+    )
+    return [
+        {
+            "name": event.get("summary", "Untitled event"),
+            "start": event.get("start", {}).get("dateTime")
+            or event.get("start", {}).get("date"),
+            "end": event.get("end", {}).get("dateTime")
+            or event.get("end", {}).get("date"),
+        }
+        for event in result.get("items", [])
+    ]
+
+
 def _save_google_connection(databases, settings, identity: dict, refresh_token: str) -> int:
     """Create or update the Google user and encrypted calendar connection."""
     if databases is None or settings.calendar_token_encryption_key is None:
@@ -83,9 +172,7 @@ def _save_google_connection(databases, settings, identity: dict, refresh_token: 
             detail="Google did not return the information needed to save this account",
         )
 
-    encrypted_token = Fernet(
-        settings.calendar_token_encryption_key.get_secret_value().encode()
-    ).encrypt(refresh_token.encode()).decode()
+    encrypted_token = _fernet(settings).encrypt(refresh_token.encode()).decode()
     username = f"google_{google_user_id[-20:]}"
 
     with databases.user_accounts.begin() as connection:
@@ -212,33 +299,12 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
     )
 
     try:
-        calendar = build("calendar", "v3", credentials=flow.credentials)
-        result = (
-            calendar.events()
-            .list(
-                calendarId="primary",
-                timeMin=datetime.now(timezone.utc).isoformat(),
-                maxResults=10,
-                singleEvents=True,
-                orderBy="startTime",
-            )
-            .execute()
-        )
+        events = _upcoming_events(flow.credentials)
     except HttpError as error:
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Google Calendar is temporarily unavailable",
         ) from error
-    events = [
-        {
-            "name": event.get("summary", "Untitled event"),
-            "start": event.get("start", {}).get("dateTime")
-            or event.get("start", {}).get("date"),
-            "end": event.get("end", {}).get("dateTime")
-            or event.get("end", {}).get("date"),
-        }
-        for event in result.get("items", [])
-    ]
     response = JSONResponse(
         {
             "status": "connected",
@@ -253,4 +319,36 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
     )
     response.delete_cookie(STATE_COOKIE)
     response.delete_cookie(VERIFIER_COOKIE)
+    response.set_cookie(
+        SESSION_COOKIE,
+        _fernet(settings).encrypt(str(user_id).encode()).decode(),
+        httponly=True,
+        samesite="lax",
+        secure=settings.environment == "production",
+        max_age=60 * 60 * 24 * 7,
+    )
     return response
+
+
+@router.get("/events")
+def get_calendar_events(request: Request) -> dict:
+    """Return upcoming events using the signed-in user's saved connection."""
+    settings = _require_calendar_settings(request)
+    user_id = _session_user_id(request, settings)
+    credentials = _load_saved_credentials(
+        request.app.state.databases, settings, user_id
+    )
+    try:
+        credentials.refresh(GoogleRequest())
+        events = _upcoming_events(credentials)
+    except RefreshError as error:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Connect Google Calendar again",
+        ) from error
+    except HttpError as error:
+        raise HTTPException(
+            status_code=status.HTTP_502_BAD_GATEWAY,
+            detail="Google Calendar is temporarily unavailable",
+        ) from error
+    return {"events": events}

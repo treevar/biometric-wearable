@@ -1,10 +1,13 @@
 from unittest.mock import Mock, patch
 
+from cryptography.fernet import Fernet
 from fastapi.testclient import TestClient
 from oauthlib.oauth2 import OAuth2Error
 
 from app.config import Settings
 from app.main import create_app
+
+TEST_ENCRYPTION_KEY = "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA="
 
 
 def calendar_settings() -> Settings:
@@ -12,6 +15,7 @@ def calendar_settings() -> Settings:
         _env_file=None,
         google_client_id="test-client",
         google_client_secret="test-secret",
+        calendar_token_encryption_key=TEST_ENCRYPTION_KEY,
     )
 
 
@@ -98,6 +102,7 @@ def test_callback_returns_upcoming_events(
             "end": "2026-10-10T15:00:00-05:00",
         }
     ]
+    assert "wristly_session=" in response.headers["set-cookie"]
 
 
 @patch("app.routes.calendar._save_google_connection", return_value=7)
@@ -145,3 +150,37 @@ def test_callback_handles_denied_permission(from_client_config):
     assert response.json() == {
         "detail": "Google Calendar permission was denied or expired"
     }
+
+
+def test_saved_events_require_google_login():
+    with TestClient(create_app(calendar_settings())) as client:
+        response = client.get("/api/calendar/events")
+
+    assert response.status_code == 401
+    assert response.json() == {"detail": "Sign in with Google first"}
+
+
+@patch("app.routes.calendar._upcoming_events")
+@patch("app.routes.calendar._load_saved_credentials")
+def test_saved_events_use_the_signed_in_users_connection(
+    load_saved_credentials, upcoming_events
+):
+    credentials = Mock()
+    load_saved_credentials.return_value = credentials
+    upcoming_events.return_value = [
+        {
+            "name": "Capstone meeting",
+            "start": "2026-10-12T13:00:00-05:00",
+            "end": "2026-10-12T14:00:00-05:00",
+        }
+    ]
+    session = Fernet(TEST_ENCRYPTION_KEY.encode()).encrypt(b"7").decode()
+
+    with TestClient(create_app(calendar_settings())) as client:
+        client.cookies.set("wristly_session", session)
+        response = client.get("/api/calendar/events")
+
+    assert response.status_code == 200
+    assert response.json() == {"events": upcoming_events.return_value}
+    load_saved_credentials.assert_called_once_with(None, client.app.state.settings, 7)
+    credentials.refresh.assert_called_once()
