@@ -6,6 +6,7 @@ from util import randStr
 from config import netCfg
 from util import randStr
 from dns import MicroDNSSrv as DNSServer
+import ntptime
 #Network Related Functions
 
 # Add fn to turn on radio, send data, and shutoff radio
@@ -140,3 +141,11 @@ def startCaptiveDNS() -> bool:
     if(not dnsServer._domList):
         dnsServer.SetDomainsList({"*" : ipaddr})
     return dnsServer.Start()
+
+#sync time wth ntp server
+def syncTime():
+    try:
+        ntptime.settime()
+        return True
+    except:
+        return False
