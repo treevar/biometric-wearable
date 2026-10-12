@@ -60,7 +60,10 @@ def _google_identity(credentials, client_id: str) -> dict:
             detail="Google did not return account information",
         )
     return google_id_token.verify_oauth2_token(
-        credentials.id_token, GoogleRequest(), client_id
+        credentials.id_token,
+        GoogleRequest(),
+        client_id,
+        clock_skew_in_seconds=10,
     )
 
 
@@ -124,13 +127,12 @@ def _save_google_connection(databases, settings, identity: dict, refresh_token: 
         connection.execute(
             text(
                 'INSERT INTO "Calendar" '
-                "(user_id, google_email, refresh_token_encrypted) "
-                "VALUES (:user_id, :email, :token) "
+                "(user_id, refresh_token_encrypted) "
+                "VALUES (:user_id, :token) "
                 "ON CONFLICT (user_id) DO UPDATE SET "
-                "google_email = EXCLUDED.google_email, "
                 "refresh_token_encrypted = EXCLUDED.refresh_token_encrypted"
             ),
-            {"user_id": user_id, "email": email, "token": encrypted_token},
+            {"user_id": user_id, "token": encrypted_token},
         )
 
     return user_id
