@@ -24,12 +24,8 @@ if(not wifiConnected): #Start own AP and webserver if not connected to wifi
     server.start()
     print("Started Server")
 
-while(1):
+while(not net.staInt.isconnected()): #Wait for connection to wifi
     time.sleep_ms(100)
-#netCfg = net.getSavedWifiCreds()
-#if(netCfg != None):
-#    conStat = net.connectToWifi(netCfg[0], netCfg[1])
-#    if(conStat == network.STAT_GOT_IP):
-#        print("Connected with ip: ", network.WLAN(network.STA_IF).ipconfig("addr4"))
-#    else:
-#        print("Failed with status {}".format(conStat))
+
+
+#Send data to server

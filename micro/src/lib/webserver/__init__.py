@@ -30,17 +30,27 @@ button{background:#007BFF;color:#fff;border:0;padding:10px;width:100%;border-rad
 
 HTTP_VER = "1.0"
 HTTP_RES_OK = "200 OK"
+HTTP_FOUND = "302 Found"
 HTTP_RES_NOT_FOUND = "404 Not Found"
 HTTP_RES_BAD_REQ = "400 Bad Request"
 HTTP_CONTENT_TEXT = "text/plain"
 HTTP_CONTENT_JSON = "text/json"
 HTTP_CONTENT_HTML = "text/html"
 
+#Used with devices captives portal checks to redir to our server
+REDIRECT_RESP = (
+    "HTTP/1.1 302 Found\r\n"
+    "Location: http://192.168.1.1/\r\n"
+    "Content-Length: 0\r\n"
+    "Connection: close\r\n\r\n"
+)
+
 class WebServer:
     def __init__(self, port=80):
         self.server = MicroPyServer(port=port)
-        self.server.add_route("/", lambda req: self.defHandler(req))
+        self.server.add_route("/", lambda req: self.rootHandler(req))
         self.server.add_route("/submit", lambda req: self.submitHandler(req), "POST")
+        self.server.add_route("*", lambda req: self.defHandler(req)) # default route for redirect to our server
         self._active = False
     def _createResHeader(self, status:str=HTTP_RES_OK, contentType:str=HTTP_CONTENT_TEXT) -> str:
         return "HTTP/{} {}\r\nContent-Type: {}\r\n\r\n".format(HTTP_VER, status, contentType)
@@ -59,7 +69,7 @@ class WebServer:
         self._active = False
         self.server.stop()
         net.dnsServer.Stop()
-    def defHandler(self, req):
+    def rootHandler(self, req):
         header = self._createResHeader(contentType=HTTP_CONTENT_HTML)
         self.server.send(header)
         self.server.send(HTML_CONFIG_PAGE)
@@ -91,7 +101,7 @@ class WebServer:
         header = self._createResHeader()
         self.server.send(header)
         self.server.send("Trying to connect to interface...") 
-        self.server.stop() #Close connection as connecting to wifi can take a bit
+        self.stop() #Close connection as connecting to wifi can take a bit
         net.stopAp()
         if(pswd == None): #Could be an open network
             pswd = ""
@@ -106,4 +116,6 @@ class WebServer:
             netCfg.set("ssid", ssid, save=False)
             netCfg.set("pswd", pswd)
             print("Connected to wifi with ip: ", staInt.ipconfig("addr4"))
-
+    def defHandler(self, req: str):
+        self.server.send(REDIRECT_RESP)
+        

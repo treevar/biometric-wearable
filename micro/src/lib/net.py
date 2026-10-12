@@ -24,7 +24,12 @@ def initNetCfg(pswd: str | None = None):
         netCfg.set("ap_pswd", pswd if pswd else randStr(8), False)
     if(not netCfg.get("ap_ip")):
         netCfg.set("ap_ip", "192.168.1.1", False)
+    #if(not netCfg.get("srv_host")):
+    #   netCfg.set("srv_host", "HOST")
+    #if(not netCfg.get("srv_port")):
+    #    netCfg.set("srv_port", 8000, False)
     netCfg.save()
+
 
 ALLOWED_ENCODINGS = ("ascii", "utf-8")
 # Decodes a URL encoded string

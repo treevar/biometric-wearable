@@ -38,6 +38,7 @@ class MicroPyServer(object):
         self._host = host
         self._port = port
         self._routes = []
+        self._defRoute = None
         self._connect = None
         self._on_request_handler = None
         self._on_not_found_handler = None
@@ -82,8 +83,11 @@ class MicroPyServer(object):
 
     def add_route(self, path, handler, method="GET"):
         """ Add new route  """
-        self._routes.append(
-            {"path": path, "handler": handler, "method": method})
+        if(path == "*"):
+            self._defRoute = {"handler": handler, "method": method}
+        else:
+            self._routes.append(
+                {"path": path, "handler": handler, "method": method})
 
     def send(self, data):
         """ Send data to client """
@@ -96,6 +100,7 @@ class MicroPyServer(object):
         lines = request.split("\r\n")
         method = re.search("^([A-Z]+)", lines[0]).group(1)
         path = re.search("^[A-Z]+\\s+(/[-a-zA-Z0-9_.]*)", lines[0]).group(1)
+        #print(f"REQ: {method} {path}")
         for route in self._routes:
             if method != route["method"]:
                 continue
@@ -106,6 +111,8 @@ class MicroPyServer(object):
                 if match:
                     print(method, path, route["path"])
                     return route
+        if(self._defRoute and method == self._defRoute["method"]):
+            return self._defRoute      
 
     def get_request(self, buffer_length=4096):
         """ Return request body """
