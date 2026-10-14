@@ -4,6 +4,7 @@ import network
 from webserver import WebServer
 from config import Config, netCfg, genCfg
 import time
+import ntptime
 
 wifiConnected = False
 
@@ -27,5 +28,9 @@ if(not wifiConnected): #Start own AP and webserver if not connected to wifi
 while(not net.staInt.isconnected()): #Wait for connection to wifi
     time.sleep_ms(100)
 
+ntptime.settime()
+
+while(True):
+    time.sleep_ms(1000)
 
 #Send data to server
