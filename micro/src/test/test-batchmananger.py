@@ -178,6 +178,61 @@ def test_fifo_get_and_rm_earliest():
     assert new_files == initial_files - 1, "File was not removed from disk"
     print("[PASS] FIFO deletion verified.")
 
+def test_flash_purge_threshold():
+    print("\n[RUNNING] Test Flash Purge & FIFO Overflow...")
+    
+    # Check current free flash
+    s = os.statvfs('/')
+    current_free_kb = (s[0] * s[3]) / 1024
+    print(f"Current free flash: {current_free_kb:.1f} KB")
+
+    # 1. Initialize manager with min_free_kb set 100 KB ABOVE current free space
+    # This guarantees the purge condition triggers on commit without wearing flash
+    simulated_threshold_kb = int(current_free_kb + 100)
+    
+    bm = BatchManager(
+        storage_dir=TEST_DIR,
+        max_readings=10,
+        min_free_kb=simulated_threshold_kb
+    )
+    bm.seqTracker = SequenceTracker(filepath=TEST_SEQ_FILE)
+
+    # 2. Pre-create 3 small batches (IDs 1, 2, 3)
+    # Temporarily set min_free_kb low so they write cleanly
+    bm.min_free_kb = 10
+    
+    for i in range(1, 4):
+        bm.add_ppg(bpm=70 + i, rr_interval=850, quality_score=95)
+        bm.add_imu(mvmt_level=0.1, mvmt_cnt=1, quality_score=95)
+        bm.commit_batch()
+
+    files = sorted([f for f in os.listdir(TEST_DIR) if f.endswith(".json")])
+    print(f"Pre-created {len(files)} batches: {files}")
+    assert len(files) == 3, f"Expected 3 batches, found {len(files)}"
+    assert files[0].endswith("00000001.json"), f"Expected first file to be ID 1, got {files[0]}"
+
+    # 3. Now arm the simulated high threshold
+    bm.min_free_kb = simulated_threshold_kb
+    print(f"Armed min_free_kb threshold to {bm.min_free_kb} KB")
+
+    # 4. Commit a 4th batch (ID 4)
+    # This MUST purge the oldest file (00000001.json) before writing 00000004.json
+    bm.add_ppg(bpm=75, rr_interval=800, quality_score=98)
+    bm.add_imu(mvmt_level=0.2, mvmt_cnt=3, quality_score=98)
+    new_file = bm.commit_batch()
+
+    # 5. Verify the filesystem state
+    remaining_files = sorted([f for f in os.listdir(TEST_DIR) if f.endswith(".json")])
+    print(f"Batches on disk after threshold trigger: {remaining_files}")
+
+    # ID 1 must be gone
+    assert "00000001.json" not in remaining_files, "Oldest batch (ID 1) was not purged!"
+    # ID 4 must exist
+    assert any(f.endswith("00000004.json") for f in remaining_files), "New batch (ID 4) was not created!"
+    # Next in line to be uploaded should now be ID 2
+    assert bm.get_earliest() == f"{TEST_DIR}/00000002.json", f"Expected earliest to be ID 2, got {bm.get_earliest()}"
+
+    print("[PASS] Flash purge threshold properly pruned the oldest batch.")
 
 def run_tests():
     print("\n--- Starting BatchManager Test Suite (NTP Enabled) ---")
@@ -192,6 +247,8 @@ def run_tests():
         test_live_ntp_batch_contract()
         test_auto_commit_on_limit()
         test_fifo_get_and_rm_earliest()
+        clean_test_environment()
+        test_flash_purge_threshold()
         print("\n=== ALL TESTS PASSED SUCCESSFULLY ===")
     finally:
         clean_test_environment()

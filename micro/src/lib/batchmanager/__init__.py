@@ -72,6 +72,7 @@ class BatchManager:
             earliest = self.get_earliest()
             if earliest:
                 print(f"[Storage Full] Purging oldest batch: {earliest}")
+                print("free mem now", self._get_free_kb())
                 self.rm_earliest()
             else:
                 break
