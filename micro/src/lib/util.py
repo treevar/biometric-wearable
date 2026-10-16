@@ -1,5 +1,7 @@
 import random
 import machine
+import os
+import time
 from config import genCfg
 ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 def randStr(length=8):
@@ -9,8 +11,28 @@ def randStr(length=8):
 def initGenCfg():
     if(not genCfg.get("id")):
         genCfg.set("id", machine.unique_id(), False)
-    if(not genCfg.get("last_batch_id")):
-        genCfg.set("last_batch_id", "0", False)
     if(not genCfg.get("firm_ver")):
         genCfg.set("firm_ver", "0", False)
     genCfg.save()
+
+def file_exists(path: str) -> bool:
+    """MicroPython-compatible replacement for os.path.exists()"""
+    try:
+        os.stat(path)
+        return True
+    except OSError:
+        return False
+
+def format_iso8601(epoch_secs: int) -> str:
+    """Formats Unix epoch seconds into 'YYYY-MM-DDTHH:MM:SSZ' safely across platforms."""
+    t = time.gmtime(epoch_secs)
+    return "%04d-%02d-%02dT%02d:%02d:%02dZ" % (t[0], t[1], t[2], t[3], t[4], t[5])
+
+def format_iso8601_from_ms(ms: int) -> str:
+    sec = ms // 1000
+    return format_iso8601(sec)
+
+def get_ms_since_epoch():
+    ns = time.time_ns()
+    ms = ns // 1_000_000
+    return ms
