@@ -2,15 +2,12 @@ import os
 import time
 import json
 import gc
-from net import connectToWifi
+from net import connectToSavedWifi, syncTime
 import network
 from util import format_iso8601
 # ---------------------------------------------------------------------------
 # Platform Compatibility & Time Helpers
 # ---------------------------------------------------------------------------
-
-if connectToWifi("trevor-laptop", "KaEArRno") != network.STAT_GOT_IP:
-    print("Failed wifi connect")
 
 
 def file_exists(path: str) -> bool:
@@ -112,11 +109,11 @@ def test_live_ntp_batch_contract():
     bm.seqTracker = SequenceTracker(filepath=TEST_SEQ_FILE)
 
     # 1. Add readings without passing a manual timestamp -> uses live RTC
-    bm.add_ppg(bpm=72.4, rr_interval=830, quality_score=95)
+    bm.add_ppg_record(bpm=72.4, rr_interval=830, quality_score=95)
     time.sleep_ms(150)
-    bm.add_ppg(bpm=73.0, rr_interval=822, quality_score=94)
+    bm.add_ppg_record(bpm=73.0, rr_interval=822, quality_score=94)
     time.sleep_ms(100)
-    bm.add_imu(mvmt_level=0.15, mvmt_cnt=2, quality_score=98)
+    bm.add_imu_record(mvmt_level=0.15, mvmt_cnt=2, quality_score=98)
 
     # 2. Flush to disk
     batch_file = bm.commit_batch(battery_percent=88.0)
@@ -136,6 +133,7 @@ def test_live_ntp_batch_contract():
     # Verify PPG array and non-zero hardware tick offsets
     heart_readings = data.get("heart_readings", [])
     assert len(heart_readings) == 2, f"Expected 2 readings, got {len(heart_readings)}"
+    # < 5 to leave some wiggle room (should be close to 0)
     assert heart_readings[0]["offset_ms"] == 0, f"First reading offset should be 0, got {heart_readings[0]['offset_ms']}"
     assert heart_readings[1]["offset_ms"] >= 140, f"Expected second reading offset >= 140ms, got {heart_readings[1]['offset_ms']}"
 
@@ -152,12 +150,12 @@ def test_auto_commit_on_limit():
     bm = BatchManager(storage_dir=TEST_DIR, max_readings=3)
     bm.seqTracker = SequenceTracker(filepath=TEST_SEQ_FILE)
 
-    bm.add_ppg(68.0, 880, 90)
-    bm.add_ppg(69.0, 870, 90)
+    bm.add_ppg_record(68.0, 880, 90)
+    bm.add_ppg_record(69.0, 870, 90)
     assert len(bm.ppg_data) == 2
 
     # 3rd reading triggers commit automatically
-    bm.add_imu(0.1, 1, 95)
+    bm.add_imu_record(0.1, 1, 95)
     assert len(bm.ppg_data) == 0, "Buffer not cleared after auto-commit"
     assert len(bm.imu_data) == 0, "Buffer not cleared after auto-commit"
     print("[PASS] Automatic commit on count ceiling verified.")
@@ -179,68 +177,57 @@ def test_fifo_get_and_rm_earliest():
     print("[PASS] FIFO deletion verified.")
 
 def test_flash_purge_threshold():
-    print("\n[RUNNING] Test Flash Purge & FIFO Overflow...")
-    
-    # Check current free flash
-    s = os.statvfs('/')
-    current_free_kb = (s[0] * s[3]) / 1024
-    print(f"Current free flash: {current_free_kb:.1f} KB")
+    print("[RUNNING] Test Flash Purge & FIFO Overflow...")
 
-    # 1. Initialize manager with min_free_kb set 100 KB ABOVE current free space
-    # This guarantees the purge condition triggers on commit without wearing flash
-    simulated_threshold_kb = int(current_free_kb + 100)
-    
     bm = BatchManager(
         storage_dir=TEST_DIR,
         max_readings=10,
-        min_free_kb=simulated_threshold_kb
+        min_free_kb=10
     )
     bm.seqTracker = SequenceTracker(filepath=TEST_SEQ_FILE)
 
-    # 2. Pre-create 3 small batches (IDs 1, 2, 3)
-    # Temporarily set min_free_kb low so they write cleanly
-    bm.min_free_kb = 10
-    
-    for i in range(1, 4):
-        bm.add_ppg(bpm=70 + i, rr_interval=850, quality_score=95)
-        bm.add_imu(mvmt_level=0.1, mvmt_cnt=1, quality_score=95)
+    # 1. Baseline reading before batch 3
+    for i in range(1, 3):
+        bm.add_ppg_record(bpm=70 + i, rr_interval=850, quality_score=95)
         bm.commit_batch()
 
-    files = sorted([f for f in os.listdir(TEST_DIR) if f.endswith(".json")])
-    print(f"Pre-created {len(files)} batches: {files}")
-    assert len(files) == 3, f"Expected 3 batches, found {len(files)}"
-    assert files[0].endswith("00000001.json"), f"Expected first file to be ID 1, got {files[0]}"
+    # Create batch 3
+    bm.add_ppg_record(bpm=73, rr_interval=850, quality_score=95)
+    bm.commit_batch()
 
-    # 3. Now arm the simulated high threshold
-    bm.min_free_kb = simulated_threshold_kb
-    print(f"Armed min_free_kb threshold to {bm.min_free_kb} KB")
+    free_after_b3 = bm._get_free_kb()
 
-    # 4. Commit a 4th batch (ID 4)
-    # This MUST purge the oldest file (00000001.json) before writing 00000004.json
-    bm.add_ppg(bpm=75, rr_interval=800, quality_score=98)
-    bm.add_imu(mvmt_level=0.2, mvmt_cnt=3, quality_score=98)
-    new_file = bm.commit_batch()
+    # 2. Set threshold so deleting EXACTLY ONE batch satisfies it:
+    # Target is halfway between current free and free + 1 batch recovered (each batch takes up one block (4KB))
+    bm.min_free_kb = int(free_after_b3 + 2)
+    print(f"Current: {free_after_b3:.1f} KB -> Set threshold: {bm.min_free_kb} KB")
 
-    # 5. Verify the filesystem state
-    remaining_files = sorted([f for f in os.listdir(TEST_DIR) if f.endswith(".json")])
-    print(f"Batches on disk after threshold trigger: {remaining_files}")
+    # 3. Commit batch 4 (should purge batch 1, then exit cleanly)
+    bm.add_ppg_record(bpm=75, rr_interval=800, quality_score=98)
+    bm.commit_batch()
 
-    # ID 1 must be gone
-    assert "00000001.json" not in remaining_files, "Oldest batch (ID 1) was not purged!"
-    # ID 4 must exist
-    assert any(f.endswith("00000004.json") for f in remaining_files), "New batch (ID 4) was not created!"
-    # Next in line to be uploaded should now be ID 2
-    assert bm.get_earliest() == f"{TEST_DIR}/00000002.json", f"Expected earliest to be ID 2, got {bm.get_earliest()}"
+    # 4. Verify queue state
+    remaining = sorted([f for f in os.listdir(TEST_DIR) if f.endswith(".json")])
+    print(f"Remaining batches: {remaining}")
 
-    print("[PASS] Flash purge threshold properly pruned the oldest batch.")
+    assert "00000001.json" not in remaining, "Batch 1 was not purged"
+    assert "00000002.json" in remaining, "Batch 2 was prematurely purged"
+    assert "00000003.json" in remaining, "Batch 3 was prematurely purged"
+    assert any(f.endswith("00000004.json") for f in remaining), "Batch 4 was not saved"
 
-def run_tests():
+    print("[PASS] Purge threshold respected filesystem overhead.")
+
+def run_tests(rmAfter=True):
     print("\n--- Starting BatchManager Test Suite (NTP Enabled) ---")
-    
+    if connectToSavedWifi() != network.STAT_GOT_IP:
+        print("Failed wifi connect")
+        return
     # 1. Sync RTC with laptop NTP server first
-    sync_rtc_ntp("10.42.0.1")
+    #sync_rtc_ntp("10.42.0.1")
+    assert syncTime(), "Failed syncing time"
 
     clean_test_environment()
+    gc.collect()
     try:
         test_iso8601_formatter()
         test_sequence_tracker()
@@ -251,9 +238,10 @@ def run_tests():
         test_flash_purge_threshold()
         print("\n=== ALL TESTS PASSED SUCCESSFULLY ===")
     finally:
-        clean_test_environment()
+        if(rmAfter):
+            clean_test_environment()
         gc.collect()
 
 
 if __name__ == "__main__":
-    run_tests()
+    run_tests(False)
