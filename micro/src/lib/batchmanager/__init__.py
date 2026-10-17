@@ -10,13 +10,21 @@ def normalize_quality(q):
 RECORD_PPG = 0
 RECORD_IMU = 1
 
+#Size on Flash:
+# Base (No readings): ~210 Bytes
+# Each reading: ~85-90 Bytes (Varies depending on data)
+# Each file takes up atleast one block (4KB)
+# 4096 - 210 = 3886
+# 3886 / 90 = 43
+# Max readings at 42 leaves a decent safety buffer and utilizes ~90% of the flash block
+
 class BatchManager:
     def __init__(
         self,
         device_id=None,
         firmware_version=None,
         storage_dir="/batches",
-        max_readings=120,
+        max_readings=42,
         min_free_kb=100
     ):
         self.device_id = device_id if device_id is not None else genCfg.get("id", "1337")
@@ -34,12 +42,13 @@ class BatchManager:
         self.start_ts = 0
         self.ppg_data = []
         self.imu_data = []
+        self.battery_pct = 0
 
     def _set_time(self, timestamp=None):
         self.start_ts = timestamp if timestamp else get_ms_since_epoch()
 
     def _verify_time_set(self, timestamp=None):
-        if not self.ppg_data and not self.imu_data:
+        if not self.start_ts:
             self._set_time(timestamp)
 
     def _get_offset(self, timestamp=None):
@@ -72,7 +81,7 @@ class BatchManager:
     def add_imu_record(self, mvmt_level, mvmt_cnt, quality_score, timestamp=None):
         self._add_record(RECORD_IMU, mvmt_level, mvmt_cnt, quality_score, timestamp)
 
-    def commit_batch(self, battery_percent=100.0):
+    def commit_batch(self, battery_percent=None):
         """Flushes in-memory readings to flash strictly adhering to the upload contract."""
         if not self.ppg_data and not self.imu_data:
             return None
@@ -92,6 +101,7 @@ class BatchManager:
         batch_str_id = f"{self.device_id}-{batch_num:06d}"
         filename = f"{self.dir}/{batch_num:08d}.json"
         iso_recorded_at = format_iso8601_from_ms(int(self.start_ts))
+        battery_percent = battery_percent if battery_percent is not None else self.battery_pct
 
         # Stream directly into JSON upload format
         with open(filename, "w") as f:
@@ -138,6 +148,7 @@ class BatchManager:
         self.ppg_data.clear()
         self.imu_data.clear()
         self.start_ts = 0
+        self.battery_pct = 0
         gc.collect()
 
         return filename
