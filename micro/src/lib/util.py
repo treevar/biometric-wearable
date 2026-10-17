@@ -2,6 +2,7 @@ import random
 import machine
 import os
 import time
+import binascii
 from config import genCfg
 ALPHABET = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 def randStr(length=8):
@@ -10,7 +11,7 @@ def randStr(length=8):
 # init general cfg with default values
 def initGenCfg():
     if(not genCfg.get("id")):
-        genCfg.set("id", machine.unique_id(), False)
+        genCfg.set("id", binascii.hexlify(machine.unique_id()).decode(), False) # eFuse MAC address
     if(not genCfg.get("firm_ver")):
         genCfg.set("firm_ver", "0", False)
     genCfg.save()
