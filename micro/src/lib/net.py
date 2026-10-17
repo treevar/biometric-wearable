@@ -127,6 +127,12 @@ def connectToWifi(ssid: str, paswd: str, timeout: int = 10000) -> int:
     print()
     return staInt.status()
 
+def connectToSavedWifi(timeout:int=10000) -> int:
+    if(not netCfg.get("ssid")):
+        return network.STAT_NO_AP_FOUND
+    conStat = connectToWifi(netCfg.get("ssid"), netCfg.get("pswd", ""))
+    return conStat
+
 def stopSta():
     if staInt.active():
         if staInt.isconnected():
