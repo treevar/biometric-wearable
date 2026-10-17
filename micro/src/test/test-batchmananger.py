@@ -4,20 +4,10 @@ import json
 import gc
 from net import connectToSavedWifi, syncTime
 import network
-from util import format_iso8601
+from util import format_iso8601, file_exists
 # ---------------------------------------------------------------------------
 # Platform Compatibility & Time Helpers
 # ---------------------------------------------------------------------------
-
-
-def file_exists(path: str) -> bool:
-    """Checks file existence using os.stat instead of os.path."""
-    try:
-        os.stat(path)
-        return True
-    except OSError:
-        return False
-
 
 def sync_rtc_ntp(host="10.42.0.1"):
     """Syncs RTC with your laptop's Chrony NTP server."""
@@ -244,4 +234,6 @@ def run_tests(rmAfter=True):
 
 
 if __name__ == "__main__":
-    run_tests(False)
+    #run_tests(False)
+    clean_test_environment()
+    test_live_ntp_batch_contract()
