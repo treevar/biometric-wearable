@@ -37,8 +37,7 @@ from batchmanager import BatchManager
 
 
 TEST_DIR = "/test_batches"
-TEST_SEQ_FILE = "/test_seq.bin"
-
+TEST_SEQ_KEY = "seq_test"
 
 def clean_test_environment():
     try:
@@ -53,7 +52,9 @@ def clean_test_environment():
         pass
 
     try:
-        os.remove(TEST_SEQ_FILE)
+        st = SequenceTracker(key=TEST_SEQ_KEY)
+        st.nvs.erase_key(TEST_SEQ_KEY)
+        st.nvs.commit()
     except OSError:
         pass
 
@@ -75,13 +76,13 @@ def test_iso8601_formatter():
 
 def test_sequence_tracker():
     print("[RUNNING] Test SequenceTracker monotonicity...")
-    tracker = SequenceTracker(filepath=TEST_SEQ_FILE)
+    tracker = SequenceTracker(key=TEST_SEQ_KEY)
     id1 = tracker.next_id()
     id2 = tracker.next_id()
     assert id1 == 1, f"Expected 1, got {id1}"
     assert id2 == 2, f"Expected 2, got {id2}"
 
-    tracker_reboot = SequenceTracker(filepath=TEST_SEQ_FILE)
+    tracker_reboot = SequenceTracker(key=TEST_SEQ_KEY)
     id3 = tracker_reboot.next_id()
     assert id3 == 3, f"Expected 3, got {id3}"
     print("[PASS] SequenceTracker increments monotonically across instances.")
@@ -96,7 +97,7 @@ def test_live_ntp_batch_contract():
         max_readings=10,
         min_free_kb=50
     )
-    bm.seqTracker = SequenceTracker(filepath=TEST_SEQ_FILE)
+    bm.seqTracker = SequenceTracker(key=TEST_SEQ_KEY)
 
     # 1. Add readings without passing a manual timestamp -> uses live RTC
     bm.add_ppg_record(bpm=72.4, rr_interval=830, quality_score=95)
@@ -138,7 +139,7 @@ def test_live_ntp_batch_contract():
 def test_auto_commit_on_limit():
     print("[RUNNING] Test automatic flush on reading limit...")
     bm = BatchManager(storage_dir=TEST_DIR, max_readings=3)
-    bm.seqTracker = SequenceTracker(filepath=TEST_SEQ_FILE)
+    bm.seqTracker = SequenceTracker(key=TEST_SEQ_KEY)
 
     bm.add_ppg_record(68.0, 880, 90)
     bm.add_ppg_record(69.0, 870, 90)
@@ -174,7 +175,7 @@ def test_flash_purge_threshold():
         max_readings=10,
         min_free_kb=10
     )
-    bm.seqTracker = SequenceTracker(filepath=TEST_SEQ_FILE)
+    bm.seqTracker = SequenceTracker(key=TEST_SEQ_KEY)
 
     # 1. Baseline reading before batch 3
     for i in range(1, 3):
@@ -234,6 +235,5 @@ def run_tests(rmAfter=True):
 
 
 if __name__ == "__main__":
-    #run_tests(False)
+    run_tests()
     clean_test_environment()
-    test_live_ntp_batch_contract()
