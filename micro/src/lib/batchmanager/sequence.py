@@ -2,7 +2,7 @@ from esp32 import NVS
 
 #Tracks current batch ID
 class SequenceTracker:
-    def __init__(self, namespace="batch_mgr", key="seq"):
+    def __init__(self, namespace="batch", key="seq"):
         self.key = key
         self.namespace = namespace
         self.nvs = NVS(namespace)
