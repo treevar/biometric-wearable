@@ -14,14 +14,14 @@
 # This driver aims at giving almost full access to Maxim MAX30102 functionalities.
 #                                                                          n-elia
 
-from machine import SoftI2C
+from machine import SoftI2C, I2C
 from ustruct import unpack
 from utime import sleep_ms, ticks_diff, ticks_ms
 
 from max30102.circular_buffer import CircularBuffer
 
 # I2C address (7-bit address)
-MAX3010X_I2C_ADDRESS = 0x22 # < Used for wokwi sim. Actual > #0x57  # Right-shift of 0xAE, 0xAF
+MAX3010X_I2C_ADDRESS = 0x57 # < Used for wokwi sim. Actual > #0x57  # Right-shift of 0xAE, 0xAF
 
 # Status Registers
 MAX30105_INT_STAT_1 = 0x00
@@ -167,17 +167,17 @@ class SensorData:
 # Sensor class
 class MAX30102(object):
     def __init__(self,
-                 i2c: SoftI2C,
+                 i2c: SoftI2C | I2C,
                  i2c_hex_address=MAX3010X_I2C_ADDRESS,
                  ):
         self.i2c_address = i2c_hex_address
         self._i2c = i2c
         self._active_leds = 0
-        self._pulse_width = None
+        self._pulse_width = 0
         self._multi_led_read_mode = 0
         # Store current config values to compute acquisition frequency
-        self._sample_rate = None
-        self._sample_avg = None
+        self._sample_rate = 0
+        self._sample_avg = 0
         self._acq_frequency = None
         self._acq_frequency_inv = None
         # Circular buffer of readings from the sensor
@@ -448,7 +448,7 @@ class MAX30102(object):
         self.update_acquisition_frequency()
 
     def update_acquisition_frequency(self):
-        if None in [self._sample_rate, self._sample_avg]:
+        if None in [self._sample_rate, self._sample_avg] or 0 in [self._sample_rate, self._sample_avg]:
             return
         else:
             self._acq_frequency = self._sample_rate / self._sample_avg
