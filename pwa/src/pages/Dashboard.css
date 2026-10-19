@@ -58,6 +58,15 @@ button:focus-visible { outline:2px solid var(--wristly-teal); outline-offset:3px
 .wearable-values strong { color:var(--wristly-teal); font-size:22px; }
 .wearable-values span,.wearable-message { color:var(--wristly-muted); font-size:10px; }
 .wearable-message { margin-top:12px!important; }
+.calendar-card { margin-top:12px; }
+.calendar-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.calendar-button { border:0; border-radius:100px; padding:8px 12px; background:var(--wristly-mint); color:var(--wristly-teal); font-size:11px; font-weight:600; }
+.calendar-card ul { list-style:none; margin:12px 0 0; padding:0; }
+.calendar-card li { display:flex; justify-content:space-between; gap:12px; padding:9px 0; border-bottom:1px solid var(--wristly-border); }
+.calendar-card li strong { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.calendar-card li span,.calendar-message { color:var(--wristly-muted); font-size:10px; }
+.calendar-card li span { flex-shrink:0; }
+.calendar-message { margin-top:12px!important; }
 .bottom-navigation { position:absolute; bottom:0; width:100%; height:calc(59px + env(safe-area-inset-bottom)); padding:4px 18px env(safe-area-inset-bottom); display:grid; grid-template-columns:repeat(4,1fr); background:var(--wristly-surface); border:1px solid var(--wristly-border); }
 .bottom-navigation button { display:flex; align-items:center; flex-direction:column; gap:4px; border:0; background:none; color:var(--wristly-muted); font-size:12px; padding:2px 0; }
 .bottom-navigation img { width:24px; height:24px; }

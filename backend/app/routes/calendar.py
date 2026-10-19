@@ -305,17 +305,20 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
             status_code=status.HTTP_502_BAD_GATEWAY,
             detail="Google Calendar is temporarily unavailable",
         ) from error
-    response = JSONResponse(
-        {
-            "status": "connected",
-            "user": {
-                "user_id": user_id,
-                "email": identity["email"],
-                "name": identity.get("name"),
-            },
-            "events": events,
-            "message": "Google account and calendar connection saved.",
-        }
+    result = {
+        "status": "connected",
+        "user": {
+            "user_id": user_id,
+            "email": identity["email"],
+            "name": identity.get("name"),
+        },
+        "events": events,
+        "message": "Google account and calendar connection saved.",
+    }
+    response = (
+        RedirectResponse(f"{settings.pwa_url}?calendar=connected")
+        if settings.environment == "production"
+        else JSONResponse(result)
     )
     response.delete_cookie(STATE_COOKIE)
     response.delete_cookie(VERIFIER_COOKIE)
@@ -323,7 +326,7 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
         SESSION_COOKIE,
         _fernet(settings).encrypt(str(user_id).encode()).decode(),
         httponly=True,
-        samesite="lax",
+        samesite="none" if settings.environment == "production" else "lax",
         secure=settings.environment == "production",
         max_age=60 * 60 * 24 * 7,
     )

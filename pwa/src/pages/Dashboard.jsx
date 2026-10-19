@@ -47,6 +47,9 @@ export default function Dashboard() {
   const [storageError, setStorageError] = useState('')
   const [wearable, setWearable] = useState(null)
   const [wearableError, setWearableError] = useState('')
+  const [calendarEvents, setCalendarEvents] = useState([])
+  const [calendarError, setCalendarError] = useState('')
+  const [calendarLoading, setCalendarLoading] = useState(true)
   const dialog = useRef(null)
   const addButton = useRef(null)
   useEffect(() => {
@@ -64,6 +67,30 @@ export default function Dashboard() {
       .catch(() => { if (!cancelled) setWearableError('Run the mock wearable to load current data.') })
     return () => { cancelled = true }
   }, [])
+  useEffect(() => {
+    let cancelled = false
+    fetch(`${apiBaseUrl}/api/calendar/events`, { credentials: 'include' })
+      .then(response => {
+        if (response.status === 401 || response.status === 404) return null
+        if (!response.ok) throw new Error()
+        return response.json()
+      })
+      .then(data => {
+        if (cancelled) return
+        if (data) setCalendarEvents(data.events)
+        setCalendarLoading(false)
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setCalendarError('Calendar events could not be loaded.')
+          setCalendarLoading(false)
+        }
+      })
+    return () => { cancelled = true }
+  }, [])
+  function connectCalendar() {
+    window.location.assign(`${apiBaseUrl}/api/calendar/connect`)
+  }
   function saveActivity(event) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
@@ -96,6 +123,10 @@ export default function Dashboard() {
             <div><strong>{wearable.movement_count ?? '--'}</strong><span>Movements</span></div>
             <div><strong>{wearable.movement_level != null ? wearable.movement_level.toFixed(2) : '--'}</strong><span>Movement level</span></div>
           </div> : <p className="wearable-message">{wearableError || 'Loading wearable data…'}</p>}
+        </section>
+        <section className="calendar-card panel" aria-live="polite">
+          <div className="calendar-heading"><h2>Upcoming events</h2><button className="calendar-button" onClick={connectCalendar}>{calendarEvents.length ? 'Reconnect' : 'Connect calendar'}</button></div>
+          {calendarLoading ? <p className="calendar-message">Checking your calendar…</p> : calendarEvents.length ? <ul>{calendarEvents.map((event, index) => <li key={`${event.start}-${index}`}><strong>{event.name}</strong><span>{new Date(event.start).toLocaleString([], { dateStyle: 'medium', timeStyle: 'short' })}</span></li>)}</ul> : <p className="calendar-message">{calendarError || 'Connect Google Calendar to see your upcoming events.'}</p>}
         </section>
         <WeeklyChart metric={metric} setMetric={setMetric} />
         <section className="overview-card panel"><h2>Overview</h2><p>Your sleep score for the night before has been really good. You slept more than average and you have a calm day ahead. Your expected to have a mental fatigue score of 50-60 by the end of the day based on your calendar events planned for the day.</p></section>
