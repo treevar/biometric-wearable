@@ -6,6 +6,37 @@ from app.config import Settings
 from app.main import create_app
 
 
+@patch("app.routes.readings._load_latest_reading")
+def test_latest_wearable_reading_is_returned(load_latest_reading):
+    load_latest_reading.return_value = {
+        "device_id": "wearable-mock-001",
+        "received_at": "2026-10-19T12:00:00",
+        "battery_percent": 84,
+        "heart_rate_bpm": 72,
+        "heart_rate_timestamp": "2026-10-19T11:59:30",
+        "movement_level": 0.24,
+        "movement_count": 4,
+        "movement_timestamp": "2026-10-19T11:59:00",
+    }
+    application = create_app(Settings(_env_file=None))
+
+    with TestClient(application) as client:
+        response = client.get("/api/readings/latest")
+
+    assert response.status_code == 200
+    assert response.json()["heart_rate_bpm"] == 72
+    assert response.json()["movement_count"] == 4
+
+
+def test_latest_wearable_reading_requires_database_configuration():
+    application = create_app(Settings(_env_file=None))
+
+    with TestClient(application) as client:
+        response = client.get("/api/readings/latest")
+
+    assert response.status_code == 503
+
+
 @patch("app.routes.readings._save_batch")
 def test_valid_wearable_batch_is_accepted(save_batch):
     application = create_app(Settings(_env_file=None))

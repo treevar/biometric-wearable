@@ -20,6 +20,17 @@ class UploadResponse(BaseModel):
     batch_id: str
 
 
+class LatestReadingResponse(BaseModel):
+    device_id: str
+    received_at: datetime | None
+    battery_percent: float | None
+    heart_rate_bpm: int | None
+    heart_rate_timestamp: datetime | None
+    movement_level: float | None
+    movement_count: int | None
+    movement_timestamp: datetime | None
+
+
 def _reading_timestamp(recorded_at: datetime, offset_ms: int) -> datetime:
     """Return a timezone-free UTC timestamp for the current database columns."""
     return (recorded_at + timedelta(milliseconds=offset_ms)).replace(tzinfo=None)
@@ -103,6 +114,62 @@ def _save_batch(databases, batch: MeasurementBatchV1) -> None:
                     for summary in batch.movement_summaries
                 ],
             )
+
+
+def _load_latest_reading(databases) -> LatestReadingResponse:
+    if databases is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database connection is not configured",
+        )
+
+    with databases.user_data.connect() as connection:
+        batch = connection.execute(
+            text(
+                'SELECT b.batch_id, b.upload_timestamp, b.battery_percent, '
+                'd.device_name FROM "UploadBatch" b '
+                'JOIN "Device" d ON d.device_id = b.device_id '
+                "ORDER BY b.upload_timestamp DESC, b.batch_id DESC LIMIT 1"
+            )
+        ).mappings().first()
+        if batch is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No wearable data has been uploaded yet",
+            )
+
+        heart = connection.execute(
+            text(
+                'SELECT heart_rate_bpm, timestamp FROM "HeartReading" '
+                "WHERE batch_id = :batch_id "
+                "ORDER BY timestamp DESC, heart_reading_id DESC LIMIT 1"
+            ),
+            {"batch_id": batch["batch_id"]},
+        ).mappings().first()
+        movement = connection.execute(
+            text(
+                'SELECT movement_level, movement_count, timestamp '
+                'FROM "MovementSummary" WHERE batch_id = :batch_id '
+                "ORDER BY timestamp DESC, movement_summary_id DESC LIMIT 1"
+            ),
+            {"batch_id": batch["batch_id"]},
+        ).mappings().first()
+
+    return LatestReadingResponse(
+        device_id=batch["device_name"],
+        received_at=batch["upload_timestamp"],
+        battery_percent=float(batch["battery_percent"]) if batch["battery_percent"] is not None else None,
+        heart_rate_bpm=heart["heart_rate_bpm"] if heart else None,
+        heart_rate_timestamp=heart["timestamp"] if heart else None,
+        movement_level=float(movement["movement_level"]) if movement else None,
+        movement_count=movement["movement_count"] if movement else None,
+        movement_timestamp=movement["timestamp"] if movement else None,
+    )
+
+
+@router.get("/latest", response_model=LatestReadingResponse)
+def latest_reading(request: Request) -> LatestReadingResponse:
+    return _load_latest_reading(request.app.state.databases)
 
 
 @router.post(

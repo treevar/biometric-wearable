@@ -44,12 +44,25 @@ export default function Dashboard() {
   const [name, setName] = useState(() => readStored('wristly-name', 'Mansour'))
   const [activities, setActivities] = useState(() => readStored('wristly-activities', []))
   const [storageError, setStorageError] = useState('')
+  const [wearable, setWearable] = useState(null)
+  const [wearableError, setWearableError] = useState('')
   const dialog = useRef(null)
   const addButton = useRef(null)
   useEffect(() => {
     if (modal && !dialog.current.open) dialog.current.showModal()
     if (!modal && dialog.current.open) dialog.current.close()
   }, [modal])
+  useEffect(() => {
+    let cancelled = false
+    fetch('/api/readings/latest')
+      .then(response => {
+        if (!response.ok) throw new Error('Wearable data is not available yet.')
+        return response.json()
+      })
+      .then(data => { if (!cancelled) setWearable(data) })
+      .catch(() => { if (!cancelled) setWearableError('Run the mock wearable to load current data.') })
+    return () => { cancelled = true }
+  }, [])
   function saveActivity(event) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
@@ -66,8 +79,8 @@ export default function Dashboard() {
   return <div className="dashboard">
     <div className="dashboard-scroll">
       <header className="dashboard-header">
-        <div className="greeting-row"><h1>Hi, {name}</h1><button className="connection-pill" onClick={() => { setActiveTab('Device'); setModal('Device') }} aria-label="Wearable connected, view device"><img src={asset('imgFrame')} alt="" /><span>● Connected</span></button></div>
-        <div className="today-row"><strong>Today</strong><span className="wearable-battery" aria-label="Wearable battery 86 percent"><img src={asset('imgFrame1')} alt="" />86%</span></div>
+        <div className="greeting-row"><h1>Hi, {name}</h1><button className="connection-pill" onClick={() => { setActiveTab('Device'); setModal('Device') }} aria-label="View wearable"><img src={asset('imgFrame')} alt="" /><span>● {wearable ? 'Connected' : 'Waiting'}</span></button></div>
+        <div className="today-row"><strong>Today</strong><span className="wearable-battery" aria-label="Wearable battery"><img src={asset('imgFrame1')} alt="" />{wearable?.battery_percent != null ? `${Math.round(wearable.battery_percent)}%` : '--'}</span></div>
         <p className="dashboard-date">Wed, Oct 7</p>
       </header>
       <main className="dashboard-content">
@@ -75,6 +88,14 @@ export default function Dashboard() {
           <ScoreCard title="Sleep score" icon="imgFrame2" score={84} status="Good" progress="imgScoreProgress84Percent" isSleep />
           <ScoreCard title="Mental fatigue" icon="imgFrame3" score={32} status="Low" progress="imgScoreProgress32Percent" />
         </div>
+        <section className="wearable-card panel" aria-live="polite">
+          <h2>Latest wearable data</h2>
+          {wearable ? <div className="wearable-values">
+            <div><strong>{wearable.heart_rate_bpm ?? '--'}</strong><span>Heart rate (BPM)</span></div>
+            <div><strong>{wearable.movement_count ?? '--'}</strong><span>Movements</span></div>
+            <div><strong>{wearable.movement_level != null ? wearable.movement_level.toFixed(2) : '--'}</strong><span>Movement level</span></div>
+          </div> : <p className="wearable-message">{wearableError || 'Loading wearable data…'}</p>}
+        </section>
         <WeeklyChart metric={metric} setMetric={setMetric} />
         <section className="overview-card panel"><h2>Overview</h2><p>Your sleep score for the night before has been really good. You slept more than average and you have a calm day ahead. Your expected to have a mental fatigue score of 50-60 by the end of the day based on your calendar events planned for the day.</p></section>
         {activities.length > 0 && <section className="activities-card panel" aria-live="polite"><h2>Activities</h2><ul>{activities.map(activity => <li key={activity.id}><strong>{activity.type} · {activity.minutes} min</strong><span>{activity.date}</span>{activity.notes && <p>{activity.notes}</p>}</li>)}</ul></section>}
@@ -85,7 +106,7 @@ export default function Dashboard() {
     <dialog className="dashboard-dialog" ref={dialog} onCancel={() => setModal(null)} onClose={() => { setModal(null); if (activeTab === 'Device' || activeTab === 'Profile') setActiveTab('Today') }}>
       <div className="dialog-heading"><h2>{modal === 'Activity' ? 'Add activity' : modal}</h2><button type="button" aria-label="Close" onClick={() => setModal(null)}>×</button></div>
       {modal === 'Activity' && <form onSubmit={saveActivity}><label>Activity<select name="type" defaultValue="Walk"><option>Walk</option><option>Workout</option><option>Study</option><option>Work</option><option>Rest</option><option>Other</option></select></label><label>Duration (minutes)<input name="minutes" type="number" min="1" max="1440" required defaultValue="20" /></label><label>Date<input name="date" type="date" required defaultValue={new Date().toLocaleDateString('en-CA')} /></label><label>Notes (optional)<textarea name="notes" maxLength="500" rows="3" /></label>{storageError && <p role="alert">{storageError}</p>}<p className="local-note">Saved on this device only.</p><button className="primary-button" type="submit">Save activity</button></form>}
-      {modal === 'Device' && <div className="device-details"><p>● Connected</p><p>Wearable battery: <strong>86%</strong></p><p className="local-note">Device status and scores are sample data in this local preview.</p></div>}
+      {modal === 'Device' && <div className="device-details"><p>● {wearable ? 'Connected' : 'Waiting for data'}</p><p>Device: <strong>{wearable?.device_id ?? '--'}</strong></p><p>Wearable battery: <strong>{wearable?.battery_percent != null ? `${Math.round(wearable.battery_percent)}%` : '--'}</strong></p><p className="local-note">{wearable ? 'Showing the latest upload saved by the backend.' : 'Run the mock wearable to send an upload.'}</p></div>}
       {modal === 'Profile' && <form onSubmit={event => { event.preventDefault(); const value = new FormData(event.currentTarget).get('name').trim(); if (!value) return; try { localStorage.setItem('wristly-name', JSON.stringify(value)) } catch { return } setName(value); setModal(null) }}><label>Your name<input name="name" required maxLength="24" defaultValue={name} /></label><button className="primary-button">Save</button></form>}
     </dialog>
   </div>

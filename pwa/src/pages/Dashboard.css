@@ -52,6 +52,12 @@ button:focus-visible { outline:2px solid var(--wristly-teal); outline-offset:3px
 .chart-days { position:absolute; left:0; right:0; top:53px; display:flex; justify-content:space-between; padding:0 6px; }
 .overview-card { margin-top:11px; min-height:140px; margin-left:-3px; margin-right:3px; }
 .overview-card p { margin-top:8px; color:var(--wristly-muted); font-size:11px; line-height:1.2; }
+.wearable-card { margin-top:12px; }
+.wearable-values { display:grid; grid-template-columns:repeat(3,1fr); gap:8px; margin-top:14px; text-align:center; }
+.wearable-values div { display:flex; flex-direction:column; gap:4px; }
+.wearable-values strong { color:var(--wristly-teal); font-size:22px; }
+.wearable-values span,.wearable-message { color:var(--wristly-muted); font-size:10px; }
+.wearable-message { margin-top:12px!important; }
 .bottom-navigation { position:absolute; bottom:0; width:100%; height:calc(59px + env(safe-area-inset-bottom)); padding:4px 18px env(safe-area-inset-bottom); display:grid; grid-template-columns:repeat(4,1fr); background:var(--wristly-surface); border:1px solid var(--wristly-border); }
 .bottom-navigation button { display:flex; align-items:center; flex-direction:column; gap:4px; border:0; background:none; color:var(--wristly-muted); font-size:12px; padding:2px 0; }
 .bottom-navigation img { width:24px; height:24px; }
