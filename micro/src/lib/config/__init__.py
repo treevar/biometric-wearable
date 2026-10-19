@@ -1,47 +1,60 @@
 import _thread
-import json
+from esp32 import NVS
 
+def key_len_check(key):
+    return len(key) < 16
+
+# Config using NVS
+# Keys MUST be <= 15 chars, ValueError will be thrown otherwise
+MAX_BLOB_SIZE = 512 # Bytes
 class Config:
-    def __init__(self, filename="config.json"):
-        self.filename = filename
+    def __init__(self, namespace):
+        self.namespace = namespace
+        self.nvs = NVS(namespace)
         self._lock = _thread.allocate_lock()
-        self._data = {}
-        self.load()
-
-    def load(self):
-        self._lock.acquire()
-        try:
-            with open(self.filename, "r") as f:
-                self._data = json.load(f)
-        except Exception:
-            self._data = {}
-        finally:
-            self._lock.release()
-
-    def _save_assuming_got_lock(self):
-        try:
-            with open(self.filename, "w") as f:
-                json.dump(self._data, f)
-        except Exception as e:
-            print(f"Error saving to {self.filename}: {e}")
 
     def save(self):
-        self._lock.acquire()
-        self._save_assuming_got_lock()
-        self._lock.release()
+        with self._lock:
+            self.nvs.commit()
 
-    def set(self, key, value, save=True):
-        self._lock.acquire()
-        self._data[key] = value
-        if(save):
-            self._save_assuming_got_lock()
-        self._lock.release()
+    def set(self, key, value: int | str, save=True):
+        # No len guard so exception is raised
+        with self._lock:
+            if(type(value) is int):
+                self.nvs.set_i32(key, value)
+            elif(type(value) is str):
+                self.nvs.set_blob(key, value.encode())
+            else:
+                raise TypeError(f"Config only supports int or str, got {type(value).__name__}")
+            if(save):
+                self.nvs.commit()
 
     def get(self, key, default=None):
-        self._lock.acquire()
-        val = self._data.get(key, default)
-        self._lock.release()
-        return val
+        if(not key_len_check(key)): # Key is larger than max so its NX
+            return default
+        with self._lock:
+            try:
+                return self.nvs.get_i32(key)
+            except OSError: # Not an i32 or NX
+                pass
+            buf = bytearray(MAX_BLOB_SIZE)
+            try:
+                bytes_read = self.nvs.get_blob(key, buf)
+                return buf[:bytes_read].decode()
+            except OSError: # NX
+                pass
+            return default
+        
+    def erase(self, key, save=True):
+        if(not key_len_check(key)):
+            return
+        with self._lock:
+            try:
+                self.nvs.erase_key(key)
+                if(save): 
+                    self.nvs.commit()
+            except OSError: # NX key
+                pass
 
-netCfg = Config("net.json")
-genCfg = Config()
+netCfg = Config("net")
+genCfg = Config("device")
