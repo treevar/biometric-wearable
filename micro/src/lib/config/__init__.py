@@ -23,7 +23,11 @@ class Config:
             if(type(value) is int):
                 self.nvs.set_i32(key, value)
             elif(type(value) is str):
-                self.nvs.set_blob(key, value.encode())
+                encoded = value.encode()
+                es = len(encoded)
+                if(es > MAX_BLOB_SIZE):
+                    raise ValueError(f"Tried setting '{key}' with value that exceeds max length ({es} > {MAX_BLOB_SIZE})")
+                self.nvs.set_blob(key, encoded)
             else:
                 raise TypeError(f"Config only supports int or str, got {type(value).__name__}")
             if(save):
