@@ -1,4 +1,4 @@
-"""Generate a mock wearable batch and send it to the local API."""
+"""Generate a mock wearable batch and send it to the hosted API."""
 
 import argparse
 import json
@@ -75,7 +75,10 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Send mock wearable data to Wristly")
     parser.add_argument(
         "--url",
-        default="http://127.0.0.1:8000/api/readings/batches",
+        default=(
+            "https://biowear-api-ehdvaddmdgd3bxa8.canadacentral-01."
+            "azurewebsites.net/api/readings/batches"
+        ),
         help="Wearable batch endpoint",
     )
     parser.add_argument("--device-id", default="wearable-mock-001")
@@ -99,10 +102,7 @@ def main() -> None:
         details = error.read().decode("utf-8")
         raise SystemExit(f"Upload rejected ({error.code}): {details}") from error
     except URLError as error:
-        raise SystemExit(
-            "Could not reach the backend. Start it with: "
-            ".\\.venv\\Scripts\\python.exe -m app.run"
-        ) from error
+        raise SystemExit("Could not reach the hosted backend.") from error
 
     print(json.dumps(response, indent=2))
 

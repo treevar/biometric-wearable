@@ -58,7 +58,7 @@ cd backend
 
 ## Send a mock wearable upload
 
-Start the backend, then open a second terminal in `backend` and run:
+Open a terminal in `backend` and run:
 
 ```powershell
 .\.venv\Scripts\python.exe scripts\mock_wearable.py
@@ -66,7 +66,8 @@ Start the backend, then open a second terminal in `backend` and run:
 
 The script generates five minutes of mock BPM, RR intervals, one-minute movement
 summaries, and battery information. It sends the batch to
-`POST /api/readings/batches` and prints the API response. To inspect a batch
+the hosted Azure `POST /api/readings/batches` endpoint and prints the API
+response. The local backend does not need to be running. To inspect a batch
 without sending it, add `--print-only`.
 
 ## Layout
