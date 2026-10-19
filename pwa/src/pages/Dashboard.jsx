@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import './Dashboard.css'
 
 const asset = name => `/design/${name}.svg`
+const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'https://biowear-api-ehdvaddmdgd3bxa8.canadacentral-01.azurewebsites.net'
 const days = ['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed']
 const sleep = [78, 82, 76, 88, 85, 80, 84]
 const fatigue = [50, 35, 40, 32, 25, 25, 32]
@@ -54,7 +55,7 @@ export default function Dashboard() {
   }, [modal])
   useEffect(() => {
     let cancelled = false
-    fetch('/api/readings/latest')
+    fetch(`${apiBaseUrl}/api/readings/latest`)
       .then(response => {
         if (!response.ok) throw new Error('Wearable data is not available yet.')
         return response.json()
