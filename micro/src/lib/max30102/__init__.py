@@ -187,6 +187,8 @@ class MAX30102(object):
     def setup_sensor(self, led_mode=2, adc_range=16384, sample_rate=400,
                      led_power=MAX30105_PULSE_AMP_MEDIUM, sample_avg=8,
                      pulse_width=411):
+        """Clears and rewrites sensor's config"""
+
         # Reset the sensor's registers from previous configurations
         self.soft_reset()
 
@@ -223,63 +225,76 @@ class MAX30102(object):
 
     # Methods to read the two interrupt flags
     def get_int_1(self):
-        # Load the Interrupt 1 status (configurable) from the register
+        """Load the Interrupt 1 status (configurable) from the register"""
+
         rev_id = self.i2c_read_register(MAX30105_INT_STAT_1)
         return rev_id
 
     def get_int_2(self):
-        # Load the Interrupt 2 status (DIE_TEMP_DRY) from the register
+        """Load the Interrupt 2 status (DIE_TEMP_DRY) from the register"""
+
         rev_id = self.i2c_read_register(MAX30105_INT_STAT_2)
         return rev_id
 
     # Methods to set up the interrupt flags
     def enable_a_full(self):
-        # Enable the almost full interrupt (datasheet pag. 13)
+        """Enable the almost full interrupt (datasheet pag. 13)"""
+
         self.bitmask(MAX30105_INT_ENABLE_1, MAX30105_INT_A_FULL_MASK, MAX30105_INT_A_FULL_ENABLE)
 
     def disable_a_full(self):
-        # Disable the almost full interrupt (datasheet pag. 13)
+        """Disable the almost full interrupt (datasheet pag. 13)"""
+
         self.bitmask(MAX30105_INT_ENABLE_1, MAX30105_INT_A_FULL_MASK, MAX30105_INT_A_FULL_DISABLE)
 
     def enable_data_rdy(self):
-        # Enable the new FIFO data ready interrupt (datasheet pag. 13)
+        """Enable the new FIFO data ready interrupt (datasheet pag. 13)"""
+
         self.bitmask(MAX30105_INT_ENABLE_1, MAX30105_INT_DATA_RDY_MASK, MAX30105_INT_DATA_RDY_ENABLE)
 
     def disable_data_rdy(self):
-        # Disable the new FIFO data ready interrupt (datasheet pag. 13)
+        """Disable the new FIFO data ready interrupt (datasheet pag. 13)"""
+
         self.bitmask(MAX30105_INT_ENABLE_1, MAX30105_INT_DATA_RDY_MASK, MAX30105_INT_DATA_RDY_DISABLE)
 
     def enable_alc_ovf(self):
-        # Enable the ambient light limit interrupt (datasheet pag. 13)
+        """Enable the ambient light limit interrupt (datasheet pag. 13)"""
+
         self.bitmask(MAX30105_INT_ENABLE_1, MAX30105_INT_ALC_OVF_MASK, MAX30105_INT_ALC_OVF_ENABLE)
 
     def disable_alc_ovf(self):
-        # Disable the ambient light limit interrupt (datasheet pag. 13)
+        """Disable the ambient light limit interrupt (datasheet pag. 13)"""
+
         self.bitmask(MAX30105_INT_ENABLE_1, MAX30105_INT_ALC_OVF_MASK, MAX30105_INT_ALC_OVF_DISABLE)
 
     def enable_prox_int(self):
-        # Enable the proximity interrupt (datasheet pag. 13)
+        """Enable the proximity interrupt (datasheet pag. 13)"""
+
         self.bitmask(MAX30105_INT_ENABLE_1, MAX30105_INT_PROX_INT_MASK, MAX30105_INT_PROX_INT_ENABLE)
 
     def disable_prox_int(self):
-        # Disable the proximity interrupt (datasheet pag. 13)
+        """Disable the proximity interrupt (datasheet pag. 13)"""
+
         self.bitmask(MAX30105_INT_ENABLE_1, MAX30105_INT_PROX_INT_MASK, MAX30105_INT_PROX_INT_DISABLE)
 
     def enable_die_temp_rdy(self):
-        # Enable the die temp. conversion finish interrupt (datasheet pag. 13)
+        """Enable the die temp. conversion finish interrupt (datasheet pag. 13)"""
+
         self.bitmask(MAX30105_INT_ENABLE_2, MAX30105_INT_DIE_TEMP_RDY_MASK, MAX30105_INT_DIE_TEMP_RDY_ENABLE)
 
     def disable_die_temp_rdy(self):
-        # Disable the die temp. conversion finish interrupt (datasheet pag. 13)
+        """Disable the die temp. conversion finish interrupt (datasheet pag. 13)"""
+
         self.bitmask(MAX30105_INT_ENABLE_2, MAX30105_INT_DIE_TEMP_RDY_MASK, MAX30105_INT_DIE_TEMP_RDY_DISABLE)
 
         # Configuration reset
 
     def soft_reset(self):
-        # When the RESET bit is set to one, all configuration, threshold,
-        # and data registers are reset to their power-on-state through
-        # a power-on reset. The RESET bit is cleared automatically back to zero
-        # after the reset sequence is completed. (datasheet pag. 19)
+        """When the RESET bit is set to one, all configuration, threshold,
+        and data registers are reset to their power-on-state through
+        a power-on reset. The RESET bit is cleared automatically back to zero
+        after the reset sequence is completed. (datasheet pag. 19)"""
+
         self.set_bitmask(MAX30105_MODE_CONFIG, MAX30105_RESET_MASK, MAX30105_RESET)
         curr_status = -1
         while not ((curr_status & MAX30105_RESET) == 0):
@@ -288,20 +303,28 @@ class MAX30102(object):
 
     # Power states methods
     def shutdown(self):
-        # Put IC into low power mode (datasheet pg. 19)
-        # During shutdown the IC will continue to respond to I2C commands but
-        # will not update with or take new readings (such as temperature).
+        """Put IC into low power mode (datasheet pg. 19)
+        During shutdown the IC will continue to respond to I2C commands but
+        will not update with or take new readings (such as temperature)."""
+
         self.set_bitmask(MAX30105_MODE_CONFIG, MAX30105_SHUTDOWN_MASK, MAX30105_SHUTDOWN)
 
     def wakeup(self):
-        # Pull IC out of low power mode (datasheet pg. 19)
+        """Pull IC out of low power mode (datasheet pg. 19)"""
+
         self.set_bitmask(MAX30105_MODE_CONFIG, MAX30105_SHUTDOWN_MASK, MAX30105_WAKEUP)
 
         # LED Configuration
 
     def set_led_mode(self, LED_mode):
-        # Set LED mode: select which LEDs are used for sampling
-        # Options: RED only, RED + IR only, or ALL (datasheet pag. 19)
+        """Set LED mode: select which LEDs are used for sampling
+
+        Options: 
+        1. RED only
+        2. RED + IR only
+        3. ALL (datasheet pag. 19)
+        """
+
         if LED_mode == 1:
             self.set_bitmask(MAX30105_MODE_CONFIG, MAX30105_MODE_MASK, MAX30105_MODE_RED_ONLY)
         elif LED_mode == 2:
@@ -326,9 +349,17 @@ class MAX30102(object):
 
     # ADC Configuration
     def set_adc_range(self, ADC_range):
-        # ADC range: set the range of the conversion
-        # Options: 2048, 4096, 8192, 16384
+        """ADC range: set the range of the conversion
+
+        Options: 
+        - 2048: 7.81pA per LSB
+        - 4096: 15.63pA per LSB
+        - 8192: 31.25pA per LSB
+        - 16384: 62.5pA per LSB
+        """
+
         # Current draw: 7.81pA. 15.63pA, 31.25pA, 62.5pA per LSB.
+
         if ADC_range == 2048:
             r = MAX30105_ADC_RANGE_2048
         elif ADC_range == 4096:
@@ -344,12 +375,15 @@ class MAX30102(object):
 
     # Sample Rate Configuration
     def set_sample_rate(self, sample_rate):
-        # Sample rate: select the number of samples taken per second.
-        # Options: 50, 100, 200, 400, 800, 1000, 1600, 3200
-        # Note: in theory, the resulting acquisition frequency for the end user
-        # is sampleRate/sampleAverage. However, it is worth testing it before
-        # assuming that the sensor can effectively sustain that frequency
-        # given its configuration.
+        """Sample rate: select the number of samples taken per second.
+
+        Options: 50, 100, 200, 400, 800, 1000, 1600, 3200
+
+        Note: in theory, the resulting acquisition frequency for the end user
+        is sampleRate/sampleAverage. However, it is worth testing it before
+        assuming that the sensor can effectively sustain that frequency
+        given its configuration."""
+
         if sample_rate == 50:
             sr = MAX30105_SAMPLERATE_50
         elif sample_rate == 100:
@@ -377,9 +411,18 @@ class MAX30102(object):
 
     # Pulse width Configuration
     def set_pulse_width(self, pulse_width):
-        # Pulse width of LEDs: The longer the pulse width the longer range of
-        # detection. At 69us and 0.4mA it's about 2 inches,
-        # at 411us and 0.4mA it's about 6 inches.
+        """Set pulse width of LEDs
+        
+        Options: 
+        - 69
+        - 118
+        - 215
+        - 411
+        Note: The longer the pulse width the longer range of
+        detection. At 69us and 0.4mA it's about 2 inches,
+        at 411us and 0.4mA it's about 6 inches.
+        """
+
         if pulse_width == 69:
             pw = MAX30105_PULSE_WIDTH_69
         elif pulse_width == 118:
@@ -397,6 +440,8 @@ class MAX30102(object):
 
     # LED Pulse Amplitude Configuration methods
     def set_active_leds_amplitude(self, amplitude):
+        """Sets amplitude of currently active LEDs"""
+
         if self._active_leds > 0:
             self.set_pulse_amplitude_red(amplitude)
         if self._active_leds > 1:
@@ -405,27 +450,39 @@ class MAX30102(object):
             self.set_pulse_amplitude_green(amplitude)
 
     def set_pulse_amplitude_red(self, amplitude):
+        """Sets amplitude of red LED"""
+
         self.i2c_set_register(MAX30105_LED1_PULSE_AMP, amplitude)
 
     def set_pulse_amplitude_ir(self, amplitude):
+        """Sets amplitude of infrared LED"""
+
         self.i2c_set_register(MAX30105_LED2_PULSE_AMP, amplitude)
 
     def set_pulse_amplitude_green(self, amplitude):
+        """Sets amplitude of green LED"""
+
         self.i2c_set_register(MAX30105_LED3_PULSE_AMP, amplitude)
 
     def set_pulse_amplitude_proximity(self, amplitude):
+        """Sets amplitude of proximity LED"""
+
         self.i2c_set_register(MAX30105_LED_PROX_AMP, amplitude)
 
     def set_proximity_threshold(self, thresh_msb):
-        # Set the IR ADC count that will trigger the beginning of particle-
-        # sensing mode.The threshMSB signifies only the 8 most significant-bits
-        # of the ADC count. (datasheet page 24)
+        """Set the IR ADC count that will trigger the beginning of particle-
+        sensing mode. The threshMSB signifies only the 8 most significant-bits
+        of the ADC count. (datasheet page 24)"""
+
         self.i2c_set_register(MAX30105_PROX_INT_THRESH, thresh_msb)
 
     # FIFO averaged samples number Configuration
     def set_fifo_average(self, number_of_samples):
-        # FIFO sample avg: set the number of samples to be averaged by the chip.
-        # Options: MAX30105_SAMPLE_AVG_1, 2, 4, 8, 16, 32
+        """FIFO sample avg: set the number of samples to be averaged by the chip.
+
+        Options: 1, 2, 4, 8, 16, 32
+        """
+
         if number_of_samples == 1:
             ns = MAX30105_SAMPLE_AVG_1
         elif number_of_samples == 2:
@@ -462,39 +519,52 @@ class MAX30102(object):
         return self._acq_frequency
 
     def clear_fifo(self):
-        # Resets all points to start in a known state
-        # Datasheet page 15 recommends clearing FIFO before beginning a read
+        """Resets all points to start in a known state
+        Datasheet page 15 recommends clearing FIFO before beginning a read
+        """
+
         self.i2c_set_register(MAX30105_FIFO_WRITE_PTR, 0)
         self.i2c_set_register(MAX30105_FIFO_OVERFLOW, 0)
         self.i2c_set_register(MAX30105_FIFO_READ_PTR, 0)
 
     def enable_fifo_rollover(self):
-        # FIFO rollover: enable to allow FIFO tro wrap/roll over
+        """FIFO rollover: enable to allow FIFO tro wrap/roll over"""
+
         self.set_bitmask(MAX30105_FIFO_CONFIG, MAX30105_ROLLOVER_MASK, MAX30105_ROLLOVER_ENABLE)
 
     def disable_fifo_rollover(self):
-        # FIFO rollover: disable to disallow FIFO tro wrap/roll over
+        """FIFO rollover: disable to disallow FIFO tro wrap/roll over"""
+
         self.set_bitmask(MAX30105_FIFO_CONFIG, MAX30105_ROLLOVER_MASK, MAX30105_ROLLOVER_DISABLE)
 
     def set_fifo_almost_full(self, number_of_samples):
-        # Set number of samples to trigger the almost full interrupt (page 18)
-        # Power on default is 32 samples. Note it is reverse: 0x00 is
-        # 32 samples, 0x0F is 17 samples
+        """Set number of samples to trigger the almost full interrupt (page 18)
+        
+        Power on default is 32 samples. 
+        
+        Note it is reversed: 0x00 is 32 samples, 0x0F is 17 samples
+        """
+
         self.set_bitmask(MAX30105_FIFO_CONFIG, MAX30105_A_FULL_MASK, number_of_samples)
 
     def get_write_pointer(self):
-        # Read the FIFO Write Pointer from the register
+        """Read the FIFO Write Pointer from the register"""
+
         wp = self.i2c_read_register(MAX30105_FIFO_WRITE_PTR)
         return wp
 
     def get_read_pointer(self):
-        # Read the FIFO Read Pointer from the register
+        """Read the FIFO Read Pointer from the register"""
+
         wp = self.i2c_read_register(MAX30105_FIFO_READ_PTR)
         return wp
 
-    # Die Temperature method: returns the temperature in C
     def read_temperature(self):
-        # DIE_TEMP_RDY interrupt must be enabled
+        """Die Temperature method: returns the temperature in C
+
+        Note: DIE_TEMP_RDY interrupt must be enabled
+        """
+
         # Config die temperature register to take 1 temperature sample
         self.i2c_set_register(MAX30105_DIE_TEMP_CONFIG, 0x01)
 
@@ -514,33 +584,46 @@ class MAX30102(object):
         return float(tempInt) + (float(tempFrac) * 0.0625)
 
     def set_prox_int_tresh(self, val):
-        # Set the PROX_INT_THRESH (see proximity function on datasheet, pag 10)
+        """Set the PROX_INT_THRESH (see proximity function on datasheet, pag 10)"""
+
         self.i2c_set_register(MAX30105_PROX_INT_THRESH, val)
 
     # DeviceID and Revision methods
     def read_part_id(self):
-        # Load the Device ID from the register
+        """Load the Device ID from the register"""
+
         part_id = self.i2c_read_register(MAX30105_PART_ID)
         return part_id
 
     def check_part_id(self):
-        # Checks the correctness of the Device ID
+        """Checks the correctness of the Device ID"""
+
         part_id = ord(self.read_part_id())
         return part_id == MAX_30105_EXPECTED_PART_ID
 
     def get_revision_id(self):
-        # Load the Revision ID from the register
+        """Load the Revision ID from the register"""
+
         rev_id = self.i2c_read_register(MAX30105_REVISION_ID)
         return ord(rev_id)
 
-    # Time slots management for multi-LED operation mode
     def enable_slot(self, slot_number, device):
-        # In multi-LED mode, each sample is split into up to four time slots,
-        # SLOT1 through SLOT4. These control registers determine which LED is
-        # active in each time slot. (datasheet pag 22)
-        # Devices are SLOT_RED_LED or SLOT_RED_PILOT (proximity)
-        # Assigning a SLOT_RED_LED will pulse LED
-        # Assigning a SLOT_RED_PILOT will detect the proximity
+        """Time slots management for multi-LED operation mode
+
+        In multi-LED mode, each sample is split into up to four time slots, 
+        SLOT1 through SLOT4. These control registers determine which LED is
+        active in each time slot. (datasheet pag 22)
+
+        Devices are:
+        
+        - SLOT_RED_LED 
+        - SLOT_RED_PILOT (proximity)
+
+        Assigning a SLOT_RED_LED will pulse LED
+
+        Assigning a SLOT_RED_PILOT will detect the proximity
+        """
+
         if slot_number == 1:
             self.bitmask(MAX30105_MULTI_LED_CONFIG_1, MAX30105_SLOT1_MASK, device)
         elif slot_number == 2:
@@ -553,7 +636,8 @@ class MAX30102(object):
             raise ValueError('Wrong slot number:{0}!'.format(slot_number))
 
     def disable_slots(self):
-        # Clear all the slots assignments
+        """Clear all the slots assignments"""
+
         self.i2c_set_register(MAX30105_MULTI_LED_CONFIG_1, 0)
         self.i2c_set_register(MAX30105_MULTI_LED_CONFIG_2, 0)
 
@@ -582,13 +666,15 @@ class MAX30102(object):
         value = unpack(">i", b'\x00' + fifo_bytes)
         return (value[0] & 0x3FFFF) >> (3 - self._pulse_width)
 
-    # Returns how many samples are available
     def available(self):
+        """Returns how many samples are available"""
+
         number_of_samples = len(self.sense.red)
         return number_of_samples
 
-    # Get a new red value
     def get_red(self):
+        """Get a new red value"""
+
         # Check the sensor for new data for 250ms
         if self.safe_check(250):
             return self.sense.red.pop_head()
@@ -596,8 +682,9 @@ class MAX30102(object):
             # Sensor failed to find new data
             return 0
 
-    # Get a new IR value
     def get_ir(self):
+        """Get a new IR value"""
+
         # Check the sensor for new data for 250ms
         if self.safe_check(250):
             return self.sense.IR.pop_head()
@@ -605,8 +692,9 @@ class MAX30102(object):
             # Sensor failed to find new data
             return 0
 
-    # Get a new green value
     def get_green(self):
+        """Get a new green value"""
+
         # Check the sensor for new data for 250ms
         if self.safe_check(250):
             return self.sense.green.pop_head()
@@ -644,9 +732,12 @@ class MAX30102(object):
             # allows us to avoid manually advancing of the tail
             return True
 
-    # Polls the sensor for new data
     def check(self):
-        # Call continuously to poll the sensor for new data.
+        """Polls the sensor for new data
+        
+        Call continuously to poll the sensor for new data.
+        """
+
         read_pointer = ord(self.get_read_pointer())
         write_pointer = ord(self.get_write_pointer())
 
@@ -686,8 +777,9 @@ class MAX30102(object):
         else:
             return False
 
-    # Check for new data but give up after a certain amount of time
     def safe_check(self, max_time_to_check):
+        """Check for new data but give up after a certain amount of time"""
+
         mark_time = ticks_ms()
         while True:
             if ticks_diff(ticks_ms(), mark_time) > max_time_to_check:
