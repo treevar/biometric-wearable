@@ -22,9 +22,9 @@ Author: n-elia
 """
 
 # Some ports need to import 'sleep' from 'time' module
-from machine import I2C, Pin, RTC
+from machine import I2C, Pin
 from utime import ticks_diff, ticks_us
-from time import sleep_ms, gmtime
+from time import sleep_ms, ticks_add, ticks_ms
 
 from max30102 import MAX30102, MAX30105_PULSE_AMP_MEDIUM
 
@@ -34,7 +34,7 @@ def main():
     print("init i2c")
     i2c = I2C(sda=Pin(6),  # Here, use your I2C SDA pin
                   scl=Pin(7),  # Here, use your I2C SCL pin
-                  freq=100000)  # Fast: 400kHz, slow: 100kHz
+                  freq=1000000)  # Fast: 400kHz, slow: 100kHz
 
     # Examples of working I2C configurations:
     # Board             |   SDA pin  |   SCL pin
@@ -44,7 +44,8 @@ def main():
     # Raspberry Pi Pico |   16       |   17
     # TinyS3			|	 8		 |    9
 
-    ready_pin = Pin(20, Pin.IN, pull=Pin.PULL_DOWN)
+    ready_pin = Pin(21, mode=Pin.IN)
+    reading_pin = Pin(20, mode=Pin.OUT, value=0, drive=Pin.DRIVE_0)
     print("init max30102")
     # Sensor instance
     sensor = MAX30102(i2c=i2c)  # An I2C instance is required
@@ -78,8 +79,15 @@ def main():
     sensor.set_fifo_average(8)
     # Set LED brightness to a medium value
     sensor.set_active_leds_amplitude(MAX30105_PULSE_AMP_MEDIUM)
-
+    # Enable data ready interupt pin 
+    sensor.enable_data_rdy()
     sleep_ms(1)
+    print(sensor.get_int_1())
+    avgs = sensor.i2c_read_register(8, 1)
+    print(avgs)
+    avgs_int = int(avgs.hex(), 16)
+    avgs_bit = bin(avgs_int)
+    print(avgs_bit)
 
     # The readTemperature() method allows to extract the die temperature in °C    
     print("Reading temperature in °C.", '\n')
@@ -94,37 +102,43 @@ def main():
     t_start = ticks_us()  # Starting time of the acquisition
     samples_n = 0  # Number of samples that have been collected
 
-    rtc = RTC()
-    rtc.init((2026, 10, 7, 4, 26, 0, 0, 0))
-    start_time = rtc.datetime()
-    while rtc.datetime()[6] < start_time[6] + 10:
+    sensor.wakeup()
+    
+    reading_count = 0
+    end_tick = ticks_add(t_start, 5000000)
+    total_checks = 0
+    while ticks_diff(end_tick, ticks_us()) > 0:
         # The check() method has to be continuously polled, to check if
         # there are new readings into the sensor's FIFO queue. When new
         # readings are available, this function will put them into the storage queue.
-        sensor.check()
+        total_checks += 1
+        if(ready_pin.value() == 0):
+            sensor.check()
 
-        # Drain all queued samples from the queue
-        while sensor.available():
-            # Access the storage FIFO and gather the readings (integers)
-            red_reading = sensor.pop_red_from_storage()
-            ir_reading = sensor.pop_ir_from_storage()
+            # Drain all queued samples from the queue
+            while sensor.available():
+                # Access the storage FIFO and gather the readings (integers)
+                red_reading = sensor.pop_red_from_storage()
+                ir_reading = sensor.pop_ir_from_storage()
 
-            # Print the acquired data (so that it can be plotted with a Serial Plotter)
-            print(red_reading, ",", ir_reading)
+                # Print the acquired data (so that it can be plotted with a Serial Plotter)
+                print(red_reading, ",", ir_reading)
+                reading_count += 1
 
-            # Compute the real frequency at which we receive data
-            if compute_frequency:
-                if ticks_diff(ticks_us(), t_start) >= 999999:
-                    f_HZ = samples_n
-                    samples_n = 0
-                    print("acquisition frequency = ", f_HZ)
-                    t_start = ticks_us()
-                else:
-                    samples_n = samples_n + 1
-
-    sensor.set_pulse_amplitude_red(0)
-    sensor.set_pulse_amplitude_green(0)
-    sensor.set_pulse_amplitude_ir(0)
+                # Compute the real frequency at which we receive data
+                if compute_frequency:
+                    if ticks_diff(ticks_us(), t_start) >= 999999:
+                        f_HZ = samples_n
+                        samples_n = 0
+                        print("acquisition frequency = ", f_HZ)
+                        t_start = ticks_us()
+                    else:
+                        samples_n = samples_n + 1
+        else:
+            sleep_ms(30)
+    sensor.shutdown()
+    print(reading_count)
+    print(total_checks)
 
 
 main()
