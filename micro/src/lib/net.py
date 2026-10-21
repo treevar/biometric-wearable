@@ -25,10 +25,10 @@ def initNetCfg(pswd: str | None = None):
         netCfg.set("ap_pswd", pswd if pswd else randStr(8), False)
     if(not netCfg.get("ap_ip")):
         netCfg.set("ap_ip", "192.168.1.1", False)
-    #if(not netCfg.get("srv_host")):
-    #   netCfg.set("srv_host", "HOST")
-    #if(not netCfg.get("srv_port")):
-    #    netCfg.set("srv_port", 8000, False)
+    if(not netCfg.get("srv_host")):
+       netCfg.set("srv_host", "https://biowear-api-ehdvaddmdgd3bxa8.canadacentral-01.azurewebsites.net")
+    if(not netCfg.get("srv_port")):
+        netCfg.set("srv_port", 443, False)
     netCfg.save()
 
 
@@ -107,7 +107,8 @@ def stopAp():
     apInt.active(False)
 
 #Starts connecting to ssid but does not wait
-def connectToWifiAsync(ssid: str, paswd: str, timeout: int=10000) -> None:
+#DNS can't be set here bcs DHCP overwrites it
+def connectToWifiAsync(ssid: str, paswd: str) -> None:
     #Already connected
     if(staInt.active()):
         staInt.disconnect()
@@ -117,14 +118,16 @@ def connectToWifiAsync(ssid: str, paswd: str, timeout: int=10000) -> None:
     staInt.connect(ssid, paswd)
 
 #Connects to ssid and blocks until either a connection is made ot timeout is reached
-def connectToWifi(ssid: str, paswd: str, timeout: int = 10000) -> int:
-    connectToWifiAsync(ssid, paswd)
+def connectToWifi(ssid: str, paswd: str, timeout: int = 10000, dns: str | None=None) -> int:
+    connectToWifiAsync(ssid, paswd,)
     startTime = time.ticks_ms()
     sys.stdout.write("Connecting to {}...".format(ssid))
     while(not staInt.isconnected() and time.ticks_diff(time.ticks_ms(), startTime) <= timeout):
         sys.stdout.write('.')
         time.sleep_ms(500)
     print()
+    if(staInt.isconnected() and dns):
+        network.ipconfig(dns=dns)
     return staInt.status()
 
 def connectToSavedWifi(timeout:int=10000) -> int:
