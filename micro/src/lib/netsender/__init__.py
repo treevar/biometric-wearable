@@ -1,6 +1,6 @@
 from batchmanager import BatchManager
 import net
-import urequests
+import requests
 import gc
 # Module for sending data to server
 class NetSender:
@@ -13,13 +13,13 @@ class NetSender:
 
     def check_health(self):
         try:
-            response = urequests.get(f"{self.host}:{self.port}/health")
-            if response.status_code == 200:
-                self._last_health_check = True
-                return True
-            else:
-                self._last_health_check = False
-                return False
+            with requests.get(f"{self.host}:{self.port}/health") as res:
+                if res.status_code == 200:
+                    self._last_health_check = True
+                    return True
+                else:
+                    self._last_health_check = False
+                    return False
         except Exception as e:
             print(f"Health check failed: {e}")
             self._last_health_check = False
@@ -38,14 +38,12 @@ class NetSender:
             }
 
             # Send with stock urequests
-            res = urequests.post(f"{self.host}:{self.port}", data=payload, headers=headers)
-            status = res.status_code
-            res.close()
-            
-            if(not 200 <= status < 300):
-                print(f"Error uploading batch {batch_file_path}, status code {status}")
-            else:
-                return True
+            with requests.post(f"{self.host}:{self.port}/api/readings/batches", data=payload, headers=headers) as res:
+                status = res.status_code
+                if(not 200 <= status < 300):
+                    print(f"Error uploading batch {batch_file_path}, status code {status}: {res.text}")
+                else:
+                    return True
 
         except Exception as e:
             print(f"[Upload] Failed for {batch_file_path}: {e}")
@@ -54,10 +52,13 @@ class NetSender:
             gc.collect()
         return False
 
-    def send_batches(self):
+    def send_batches(self) -> bool:
         batch = self._batch_man.get_earliest()
         while batch:
             success = self.send_batch(batch)
             if(not success):
-                break
+                return False
+            self._batch_man.rm_earliest()
+            batch = self._batch_man.get_earliest()
+        return True
         
