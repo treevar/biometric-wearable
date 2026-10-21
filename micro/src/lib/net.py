@@ -107,7 +107,8 @@ def stopAp():
     apInt.active(False)
 
 #Starts connecting to ssid but does not wait
-def connectToWifiAsync(ssid: str, paswd: str, timeout: int=10000) -> None:
+#DNS can't be set here bcs DHCP overwrites it
+def connectToWifiAsync(ssid: str, paswd: str) -> None:
     #Already connected
     if(staInt.active()):
         staInt.disconnect()
@@ -117,14 +118,16 @@ def connectToWifiAsync(ssid: str, paswd: str, timeout: int=10000) -> None:
     staInt.connect(ssid, paswd)
 
 #Connects to ssid and blocks until either a connection is made ot timeout is reached
-def connectToWifi(ssid: str, paswd: str, timeout: int = 10000) -> int:
-    connectToWifiAsync(ssid, paswd)
+def connectToWifi(ssid: str, paswd: str, timeout: int = 10000, dns: str | None=None) -> int:
+    connectToWifiAsync(ssid, paswd,)
     startTime = time.ticks_ms()
     sys.stdout.write("Connecting to {}...".format(ssid))
     while(not staInt.isconnected() and time.ticks_diff(time.ticks_ms(), startTime) <= timeout):
         sys.stdout.write('.')
         time.sleep_ms(500)
     print()
+    if(staInt.isconnected() and dns):
+        network.ipconfig(dns=dns)
     return staInt.status()
 
 def connectToSavedWifi(timeout:int=10000) -> int:
