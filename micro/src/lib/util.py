@@ -37,3 +37,16 @@ def get_ms_since_epoch():
     ns = time.time_ns()
     ms = ns // 1_000_000
     return ms
+
+# Clears all files in a dir
+def clean_dir(dir: str, del_dir=False):
+    if(dir == '/'): # disallow deleting entire root
+        return
+    try:
+        files = os.listdir(dir)
+        for f in files:
+            os.remove(f)
+        if(del_dir):
+            os.rmdir(dir)
+    except Exception as e:
+        print(f"Failed clearing dir: {e}")
