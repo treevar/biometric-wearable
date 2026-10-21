@@ -28,7 +28,7 @@ class HeartReading(ContractModel):
 class MovementSummary(ContractModel):
     """One fixed 60-second movement summary calculated from MPU6050 readings."""
 
-    offset_ms: int = Field(ge=0, multiple_of=60_000)
+    offset_ms: int = Field(ge=0)
     movement_level: float = Field(ge=0, le=1)
     movement_count: int = Field(ge=0)
     quality_score: float | None = Field(default=None, ge=0, le=1)
