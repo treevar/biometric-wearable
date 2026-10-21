@@ -9,7 +9,7 @@ TEST_DIR = "/test-batches"
 TEST_SEQ_KEY = "seq-test"
 
 bm = BatchManager(
-        device_id="TEST",
+        device_id="wearable-mock-001",
         firmware_version="0.1.0",
         storage_dir=TEST_DIR,
         max_readings=10,
