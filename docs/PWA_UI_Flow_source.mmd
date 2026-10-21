@@ -1,0 +1,148 @@
+flowchart TD
+
+%% ============================
+%% TOP-LEVEL NAVIGATION
+%% ============================
+subgraph Navigation
+    direction LR
+    Today[Today]
+    Trends[Trends]
+    Settings[Settings]
+end
+
+
+%% ============================
+%% TODAY PAGE
+%% ============================
+subgraph TodaySection
+    Today --> T1[Sleep Score]
+    Today --> T2[Mental Fatigue Score]
+    Today --> T3[Weekly Sleep Trend Chart]
+    Today --> T4[Overview / Summary]
+    Today --> T5[Add Data Button]
+end
+
+
+%% ============================
+%% TRENDS PAGE
+%% ============================
+subgraph TrendsSection
+    Trends --> TR1[Weekly Trends]
+    Trends --> TR2[Monthly Trends]
+    Trends --> TR3[Sleep Trends]
+    Trends --> TR4[Fatigue Trends]
+    Trends --> TR5[Step Count Trends]
+    Trends --> TR6[Comparisons & Insights]
+end
+
+
+%% ============================
+%% SETTINGS ROOT
+%% ============================
+subgraph SettingsSection
+    Settings --> Device[Device]
+    Settings --> Profile[Profile]
+    Settings --> App[App]
+end
+
+
+%% ============================
+%% DEVICE TAB
+%% ============================
+subgraph DeviceSection
+    Device --> D1[Connection Status]
+    Device --> D2[Battery Level]
+    Device --> D3[Firmware Updates]
+    Device --> D4[Sensor Calibration]
+    Device --> D5[Device Reset]
+    Device --> D6[Device Info]
+end
+
+
+%% ============================
+%% PROFILE TAB
+%% ============================
+subgraph ProfileSection
+    Profile --> P1[Personal Info]
+    Profile --> P2[Health Goals]
+    Profile --> P3[Privacy & Data Sharing]
+    Profile --> P4[Account Management]
+    Profile --> P5[Switch Account]
+    Profile --> P6[Sign Out]
+end
+
+
+%% ============================
+%% HEALTH GOALS SUBGRAPH
+%% ============================
+subgraph HealthGoals
+    P2 --> HG1[Sleep Duration Goal]
+    P2 --> HG2[Sleep Start Time Goal]
+    P2 --> HG3[Sleep End Time Goal]
+    P2 --> HG4[Wake-up Phase]
+    P2 --> HG5[Snooze On/Off]
+    P2 --> HG6[Weekend Schedule]
+    P2 --> HG7[Weekend Sleep Goals]
+    P2 --> HG8[Step Count Goal]
+    P2 --> HG9[Fatigue Threshold]
+    P2 --> HG10[Daily Wellness Goals]
+end
+
+
+%% ============================
+%% APP TAB
+%% ============================
+subgraph AppSection
+    App --> A1[Accessibility]
+    App --> A2[Theme]
+    App --> A3[Notifications]
+    App --> A4[Language & Region]
+    App --> A5[About]
+end
+
+
+%% ============================
+%% ACCESSIBILITY SUBGRAPH
+%% ============================
+subgraph AccessibilitySection
+    A1 --> ACC1[Text Size]
+    A1 --> ACC2[High Contrast]
+    A1 --> ACC3[Colorblindness Options]
+    A1 --> ACC4[Reduced Motion]
+    A1 --> ACC5[Haptics]
+    A1 --> ACC6[Voice Feedback]
+end
+
+
+%% ============================
+%% THEME SUBGRAPH
+%% ============================
+subgraph ThemeSection
+    A2 --> TH1[Dark Mode]
+    A2 --> TH2[Light Mode]
+    A2 --> TH3[Accent Color]
+end
+
+
+%% ============================
+%% NOTIFICATIONS SUBGRAPH
+%% ============================
+subgraph NotificationsSection
+    A3 --> N1[Sleep Alerts]
+    A3 --> N2[Fatigue Alerts]
+    A3 --> N3[Daily Summary]
+
+    subgraph SleepAlerts
+        N1 --> SA1[Get Ready for Bed On/Off]
+        N1 --> SA2[Wake Up On/Off]
+    end
+end
+
+
+%% ============================
+%% LANGUAGE & REGION SUBGRAPH
+%% ============================
+subgraph LanguageRegionSection
+    A4 --> LR1[Select Language]
+    A4 --> LR2[Select Region]
+end
