@@ -18,7 +18,7 @@ The future ingestion endpoint will be `POST /api/readings/batches`.
 | `battery_percent` | Optional battery estimate from 0 through 100. |
 | `firmware_version` | Optional firmware version. |
 | `heart_readings` | BPM and RR intervals calculated from the MAX30102. |
-| `movement_summaries` | Fixed one-minute summaries calculated from the MPU6050. |
+| `movement_summaries` | Approximately one-minute summaries calculated from the MPU6050. |
 
 At least one of `heart_readings` or `movement_summaries` is required.
 
@@ -33,13 +33,19 @@ At least one of `heart_readings` or `movement_summaries` is required.
 
 ## Movement summary
 
-Each movement summary covers a fixed 60-second window. Because the duration is
-fixed, `duration_seconds` is not included. Movement offsets use one-minute
-boundaries: `0`, `60000`, `120000`, and so on.
+Each movement summary targets a 60-second window; small firmware timing variations
+are allowed. `duration_seconds` is not included in this contract. Offsets record
+each window's actual start in milliseconds after `recorded_at`, not the upload
+time. They must be nonnegative and strictly increasing within the movement list,
+but do not need to be multiples of `60000`. For example, `12`, `60012`, and
+`120025` are valid. Do not round timestamps to minute boundaries. A first movement
+offset greater than zero is valid when the batch starts with a heart reading.
+Accepting an offset does not certify continuous coverage; future sleep analysis
+must check timestamps for gaps and must not treat missing data as sleep.
 
 | Field | Meaning |
 | --- | --- |
-| `offset_ms` | Start of the one-minute window after `recorded_at`. |
+| `offset_ms` | Actual window start, in milliseconds after `recorded_at`. |
 | `movement_level` | Normalized movement amount from 0 through 1. |
 | `movement_count` | Number of noticeable movements during the minute. |
 | `quality_score` | Optional signal confidence from 0 through 1. |
@@ -76,7 +82,7 @@ boundaries: `0`, `60000`, `120000`, and so on.
       "quality_score": 0.94
     },
     {
-      "offset_ms": 60000,
+      "offset_ms": 60012,
       "movement_level": 0.10,
       "movement_count": 1,
       "quality_score": 0.96

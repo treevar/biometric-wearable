@@ -58,7 +58,7 @@ def test_valid_wearable_batch_is_accepted(save_batch):
         ],
         "movement_summaries": [
             {
-                "offset_ms": 0,
+                "offset_ms": 60_012,
                 "movement_level": 0.18,
                 "movement_count": 3,
                 "quality_score": 0.94,
@@ -75,6 +75,7 @@ def test_valid_wearable_batch_is_accepted(save_batch):
         "batch_id": "wearable-001-000042",
     }
     save_batch.assert_called_once()
+    assert save_batch.call_args.args[1].movement_summaries[0].offset_ms == 60_012
 
 
 def test_upload_requires_database_configuration():

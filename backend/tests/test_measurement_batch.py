@@ -91,8 +91,18 @@ def test_raw_sensor_fields_are_rejected(valid_batch):
         MeasurementBatchV1.model_validate(valid_batch)
 
 
-def test_movement_summary_starts_on_one_minute_boundary(valid_batch):
-    valid_batch["movement_summaries"][1]["offset_ms"] = 30_000
+@pytest.mark.parametrize("offsets", [(0, 60_000), (12, 60_012), (882, 60_895)])
+def test_movement_offsets_preserve_actual_window_start_times(valid_batch, offsets):
+    for summary, offset in zip(valid_batch["movement_summaries"], offsets):
+        summary["offset_ms"] = offset
+    batch = MeasurementBatchV1.model_validate(valid_batch)
+    assert [summary.offset_ms for summary in batch.movement_summaries] == list(offsets)
+
+
+@pytest.mark.parametrize("offsets", [(-1, 60_012), (12, 12), (60_012, 12)])
+def test_invalid_movement_offsets_are_rejected(valid_batch, offsets):
+    for summary, offset in zip(valid_batch["movement_summaries"], offsets):
+        summary["offset_ms"] = offset
     with pytest.raises(ValidationError):
         MeasurementBatchV1.model_validate(valid_batch)
 
