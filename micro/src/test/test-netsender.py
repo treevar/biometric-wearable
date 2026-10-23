@@ -48,3 +48,5 @@ def test_bad_upload():
 
 def cleanup():
     clean_dir(TEST_DIR)
+
+test_health_check()
