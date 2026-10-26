@@ -3,10 +3,13 @@ import net
 import requests
 import gc
 import time
+from config import netCfg, genCfg
+import util
 
 HEALTH_CHECK_PERIOD = 60000 # ms between health checks
 EP_HEALTH = "/health/ready"
 EP_BATCH = "/api/readings/batches"
+EP_LIVE_BPM = "api/readings/live_bpm"
 EP_AUTH = "/AUTH_GET_ENDPOINT"
 
 def good_code(code: int) -> bool:
@@ -17,13 +20,13 @@ class NetSender:
     def __init__(self, batch_man: BatchManager):
         self._batch_man = batch_man
         net.initNetCfg() # make sure netcfg is inited
-        self.host = net.netCfg.get("srv_host")
-        self.port = net.netCfg.get("srv_port")
-        self._auth_token = net.netCfg.get("srv_auth_token")
+        self.host = netCfg.get("srv_host")
+        self.port = netCfg.get("srv_port")
+        self._auth_token = netCfg.get("srv_auth_token")
         self._last_health_check_ticks = None
 
     # Make a request to the backend, with auth token if enabled
-    def _req_backend(self, method: str, endpoint: str, content_type: str | None = None, data=None, auth=False):
+    def _req_backend(self, method: str, endpoint: str, content_type: str | None = None, data=None, auth=False) -> requests.Response:
         url = f"{self.host}:{self.port}{endpoint}"
         headers = {}
         if(content_type):
@@ -110,3 +113,11 @@ class NetSender:
             batch = self._batch_man.get_earliest()
         return True
         
+    def send_live_bpm(self, bpm: int) -> bool:
+        data = {
+            'device_id': genCfg.get("id"),
+            'heart_rate_bpm': bpm,
+            'recorded_at': util.format_iso8601(time.time())
+        }
+        with self._req_backend("POST", EP_LIVE_BPM, net.HTTP_CONTENT_JSON, data) as res:
+            return good_code(res.status_code)

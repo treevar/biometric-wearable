@@ -2,7 +2,7 @@
 
 from datetime import datetime, timedelta, timezone
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, HTTPException, Request, status, Response
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -30,6 +30,17 @@ class LatestReadingResponse(BaseModel):
     movement_count: int | None
     movement_timestamp: datetime | None
 
+class LiveBPMUpload(BaseModel):
+    device_id: str
+    heart_rate_bpm: int
+    recorded_at: datetime
+
+class LiveBPMRequest(BaseModel):
+    device_id: str
+
+class LiveBPMResponse(BaseModel):
+    heart_rate_bpm: int
+    recorded_at: datetime
 
 def _reading_timestamp(recorded_at: datetime, offset_ms: int) -> datetime:
     """Return a timezone-free UTC timestamp for the current database columns."""
@@ -183,3 +194,27 @@ def upload_batch(request: Request, batch: MeasurementBatchV1) -> UploadResponse:
         status="accepted",
         batch_id=batch.batch_id,
     )
+
+# stores live bpm for each device
+live_bpm = {}
+
+@router.post(
+    "/live_bpm",
+    status_code=status.HTTP_202_ACCEPTED
+)
+def recv_live_bpm(data: LiveBPMUpload):
+    live_bpm[data.device_id] = { 'heart_rate_bpm': data.heart_rate_bpm, 'recorded_at' : data.recorded_at }
+    return Response(status_code=status.HTTP_202_ACCEPTED)
+
+@router.get(
+    "/live_bpm",
+    response_model=LiveBPMResponse,
+    responses={
+        status.HTTP_204_NO_CONTENT: {"description": "Device has no data available"}
+    }
+)
+def send_live_bpm(data: LiveBPMRequest):
+    cur_bpm = live_bpm.get(data.device_id)
+    if(not cur_bpm): # No data from device yet
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return cur_bpm
