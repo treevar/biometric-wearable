@@ -36,7 +36,8 @@ def _reading_timestamp(recorded_at: datetime, offset_ms: int) -> datetime:
     return (recorded_at + timedelta(milliseconds=offset_ms)).replace(tzinfo=None)
 
 
-def _save_batch(databases, batch: MeasurementBatchV1) -> None:
+def _save_batch(databases, batch: MeasurementBatchV1) -> bool:
+    """Save a new batch and return False when the device already sent it."""
     if databases is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -60,16 +61,21 @@ def _save_batch(databases, batch: MeasurementBatchV1) -> None:
         database_batch_id = connection.execute(
             text(
                 'INSERT INTO "UploadBatch" '
-                "(device_id, upload_timestamp, battery_percent) "
-                "VALUES (:device_id, :upload_timestamp, :battery_percent) "
+                "(device_id, external_batch_id, upload_timestamp, battery_percent) "
+                "VALUES (:device_id, :external_batch_id, :upload_timestamp, :battery_percent) "
+                "ON CONFLICT (device_id, external_batch_id) DO NOTHING "
                 "RETURNING batch_id"
             ),
             {
                 "device_id": database_device_id,
+                "external_batch_id": batch.batch_id,
                 "upload_timestamp": datetime.now(timezone.utc).replace(tzinfo=None),
                 "battery_percent": batch.battery_percent,
             },
-        ).scalar_one()
+        ).scalar_one_or_none()
+
+        if database_batch_id is None:
+            return False
 
         if batch.heart_readings:
             connection.execute(
@@ -114,6 +120,8 @@ def _save_batch(databases, batch: MeasurementBatchV1) -> None:
                     for summary in batch.movement_summaries
                 ],
             )
+
+    return True
 
 
 def _load_latest_reading(databases) -> LatestReadingResponse:
@@ -178,8 +186,8 @@ def latest_reading(request: Request) -> LatestReadingResponse:
     status_code=status.HTTP_202_ACCEPTED,
 )
 def upload_batch(request: Request, batch: MeasurementBatchV1) -> UploadResponse:
-    _save_batch(request.app.state.databases, batch)
+    was_saved = _save_batch(request.app.state.databases, batch)
     return UploadResponse(
-        status="accepted",
+        status="accepted" if was_saved else "duplicate",
         batch_id=batch.batch_id,
     )
