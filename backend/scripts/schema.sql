@@ -42,9 +42,11 @@ CREATE TABLE "Sensor" (
 CREATE TABLE "UploadBatch" (
     batch_id SERIAL PRIMARY KEY,
     device_id INT NOT NULL,
+    external_batch_id VARCHAR(96) NOT NULL,
     upload_timestamp TIMESTAMP,
     battery_percent DECIMAL(5,2),
-    FOREIGN KEY (device_id) REFERENCES "Device"(device_id)
+    FOREIGN KEY (device_id) REFERENCES "Device"(device_id),
+    UNIQUE (device_id, external_batch_id)
 );
 
 -- 6. SensorSetting Table
