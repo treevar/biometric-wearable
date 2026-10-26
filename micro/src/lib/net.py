@@ -18,8 +18,8 @@ HTTP_FOUND = "302 Found"
 HTTP_RES_NOT_FOUND = "404 Not Found"
 HTTP_RES_BAD_REQ = "400 Bad Request"
 HTTP_CONTENT_TEXT = "text/plain"
-HTTP_CONTENT_JSON = "text/json"
 HTTP_CONTENT_HTML = "text/html"
+HTTP_CONTENT_JSON = "application/json"
 
 apInt = network.WLAN(network.AP_IF)
 staInt = network.WLAN(network.STA_IF)

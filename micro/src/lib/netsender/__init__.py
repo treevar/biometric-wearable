@@ -10,7 +10,7 @@ EP_BATCH = "/api/readings/batches"
 EP_AUTH = "/AUTH_GET_ENDPOINT"
 
 def good_code(code: int) -> bool:
-    return 200 >= code < 300
+    return 200 <= code < 300
 
 # Module for sending data to server
 class NetSender:
