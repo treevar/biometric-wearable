@@ -56,7 +56,7 @@ MAX30105_PROX_INT_THRESH = 0x30
 
 # Part ID Registers
 MAX30105_REVISION_ID = 0xFE
-MAX30105_PART_ID = 0xFF  # Should always be 0x15. Identical for MAX30102.
+MAX3010X_PART_ID = 0xFF  # Should always be 0x15. Identical for MAX30102.
 
 # MAX30105 Commands
 # Interrupt configuration (datasheet pag 13, 14)
@@ -150,7 +150,7 @@ SLOT_RED_PILOT = 0x05
 SLOT_IR_PILOT = 0x06
 SLOT_GREEN_PILOT = 0x07
 
-MAX_30105_EXPECTED_PART_ID = 0x15
+MAX3010X_EXPECTED_PART_ID = 0x15
 
 # Size of the queued readings
 STORAGE_QUEUE_SIZE = 4
@@ -592,14 +592,14 @@ class MAX30102(object):
     def read_part_id(self):
         """Load the Device ID from the register"""
 
-        part_id = self.i2c_read_register(MAX30105_PART_ID)
+        part_id = self.i2c_read_register(MAX3010X_PART_ID)
         return part_id
 
     def check_part_id(self):
         """Checks the correctness of the Device ID"""
 
         part_id = ord(self.read_part_id())
-        return part_id == MAX_30105_EXPECTED_PART_ID
+        return part_id == MAX3010X_EXPECTED_PART_ID
 
     def get_revision_id(self):
         """Load the Revision ID from the register"""
