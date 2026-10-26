@@ -1,8 +1,11 @@
 """Routes that receive wearable measurements."""
 
+import hashlib
+import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Request, status
+from fastapi import APIRouter, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy import text
 
@@ -34,6 +37,46 @@ class LatestReadingResponse(BaseModel):
 def _reading_timestamp(recorded_at: datetime, offset_ms: int) -> datetime:
     """Return a timezone-free UTC timestamp for the current database columns."""
     return (recorded_at + timedelta(milliseconds=offset_ms)).replace(tzinfo=None)
+
+
+def _token_hash(token: str) -> str:
+    """Return the protected value stored for a high-entropy device token."""
+    return "sha256:" + hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def _require_device_access(databases, device_name: str, authorization: str | None) -> None:
+    """Reject an upload unless its bearer token belongs to the named device."""
+    if databases is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database connection is not configured",
+        )
+
+    parts = authorization.split(maxsplit=1) if authorization else []
+    if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1]:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="A valid device token is required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    with databases.user_data.connect() as connection:
+        stored_hash = connection.execute(
+            text(
+                'SELECT auth_token FROM "Device" '
+                "WHERE device_name = :device_name ORDER BY device_id LIMIT 1"
+            ),
+            {"device_name": device_name},
+        ).scalar_one_or_none()
+
+    if stored_hash is None or not secrets.compare_digest(
+        str(stored_hash), _token_hash(parts[1])
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="A valid device token is required",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 
 def _save_batch(databases, batch: MeasurementBatchV1) -> bool:
@@ -185,7 +228,16 @@ def latest_reading(request: Request) -> LatestReadingResponse:
     response_model=UploadResponse,
     status_code=status.HTTP_202_ACCEPTED,
 )
-def upload_batch(request: Request, batch: MeasurementBatchV1) -> UploadResponse:
+def upload_batch(
+    request: Request,
+    batch: MeasurementBatchV1,
+    authorization: Annotated[str | None, Header()] = None,
+) -> UploadResponse:
+    _require_device_access(
+        request.app.state.databases,
+        batch.device_id,
+        authorization,
+    )
     was_saved = _save_batch(request.app.state.databases, batch)
     return UploadResponse(
         status="accepted" if was_saved else "duplicate",

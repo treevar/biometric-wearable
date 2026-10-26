@@ -4,7 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
-from app.routes.readings import _save_batch
+from app.routes.readings import _require_device_access, _save_batch, _token_hash
 from app.schemas.measurement_batch import MeasurementBatchV1
 
 
@@ -40,7 +40,8 @@ def test_latest_wearable_reading_requires_database_configuration():
 
 
 @patch("app.routes.readings._save_batch")
-def test_valid_wearable_batch_is_accepted(save_batch):
+@patch("app.routes.readings._require_device_access")
+def test_valid_wearable_batch_is_accepted(require_device_access, save_batch):
     save_batch.return_value = True
     application = create_app(Settings(_env_file=None))
 
@@ -78,11 +79,13 @@ def test_valid_wearable_batch_is_accepted(save_batch):
         "batch_id": "wearable-001-000042",
     }
     save_batch.assert_called_once()
+    require_device_access.assert_called_once()
     assert save_batch.call_args.args[1].movement_summaries[0].offset_ms == 60_012
 
 
 @patch("app.routes.readings._save_batch", return_value=False)
-def test_retried_batch_is_reported_as_duplicate(save_batch):
+@patch("app.routes.readings._require_device_access")
+def test_retried_batch_is_reported_as_duplicate(require_device_access, save_batch):
     application = create_app(Settings(_env_file=None))
     batch = {
         "schema_version": "1.0",
@@ -106,6 +109,41 @@ def test_retried_batch_is_reported_as_duplicate(save_batch):
         "status": "duplicate",
         "batch_id": "wearable-001-000042",
     }
+
+
+def test_registered_device_token_is_accepted():
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = _token_hash("test-device-secret")
+    connection = MagicMock()
+    connection.execute.return_value = result
+    context = MagicMock()
+    context.__enter__.return_value = connection
+    databases = MagicMock()
+    databases.user_data.connect.return_value = context
+
+    _require_device_access(
+        databases,
+        "wearable-001",
+        "Bearer test-device-secret",
+    )
+
+
+def test_incorrect_device_token_is_rejected():
+    result = MagicMock()
+    result.scalar_one_or_none.return_value = _token_hash("correct-secret")
+    connection = MagicMock()
+    connection.execute.return_value = result
+    context = MagicMock()
+    context.__enter__.return_value = connection
+    databases = MagicMock()
+    databases.user_data.connect.return_value = context
+
+    try:
+        _require_device_access(databases, "wearable-001", "Bearer wrong-secret")
+    except Exception as error:
+        assert error.status_code == 401
+    else:
+        raise AssertionError("An incorrect device token was accepted")
 
 
 def test_duplicate_batch_does_not_save_measurements():
