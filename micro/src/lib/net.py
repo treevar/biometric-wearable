@@ -127,7 +127,7 @@ def connectToWifiAsync(ssid: str, paswd: str) -> None:
     staInt.connect(ssid, paswd)
 
 #Connects to ssid and blocks until either a connection is made ot timeout is reached
-def connectToWifi(ssid: str, paswd: str, timeout: int = 10000, dns: str | None=None) -> int:
+def connectToWifi(ssid: str, paswd: str, timeout: int = 10000, dns: str | None="1.1.1.1") -> int:
     connectToWifiAsync(ssid, paswd,)
     startTime = time.ticks_ms()
     sys.stdout.write("Connecting to {}...".format(ssid))

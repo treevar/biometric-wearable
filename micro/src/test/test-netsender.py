@@ -20,7 +20,6 @@ bm.seqTracker = SequenceTracker(key=TEST_SEQ_KEY)
 ns = NetSender(bm)
 
 assert net.connectToSavedWifi() == network.STAT_GOT_IP, "Failed to connect to wifi"
-network.ipconfig(dns="1.1.1.1") #Bypass any DNS filtering
 assert net.syncTime(), "Failed syncing time"
 print(f"Synced time, {format_iso8601(time.time())}")
 
