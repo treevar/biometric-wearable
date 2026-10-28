@@ -45,7 +45,7 @@ def clean_dir(dir: str, del_dir=False):
     try:
         files = os.listdir(dir)
         for f in files:
-            os.remove(f)
+            os.remove(f"{dir}/{f}")
         if(del_dir):
             os.rmdir(dir)
     except Exception as e:
