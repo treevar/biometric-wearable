@@ -262,7 +262,12 @@ live_bpm = {}
     "/live_bpm",
     status_code=status.HTTP_202_ACCEPTED
 )
-def recv_live_bpm(data: LiveBPMUpload):
+def recv_live_bpm(request: Request, data: LiveBPMUpload, authorization: Annotated[str | None, Header()] = None):
+    _require_device_access(
+            request.app.state.databases,
+            data.device_id,
+            authorization,
+    )
     live_bpm[data.device_id] = { 'heart_rate_bpm': data.heart_rate_bpm, 'recorded_at' : data.recorded_at }
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
