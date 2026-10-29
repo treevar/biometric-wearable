@@ -24,6 +24,7 @@ class Settings(BaseSettings):
     google_client_secret: SecretStr | None = None
     google_redirect_uri: str = "http://127.0.0.1:8000/api/calendar/callback"
     calendar_token_encryption_key: SecretStr | None = None
+    mock_device_token: SecretStr | None = None
     pwa_url: str = "http://localhost:3000"
 
     @property

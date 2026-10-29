@@ -2,10 +2,28 @@
 
 import argparse
 import json
+import os
 import random
 from datetime import datetime, timezone
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+
+def load_mock_device_token() -> str | None:
+    """Read the local test-device token without putting it in source control."""
+    token = os.getenv("WRISTLY_MOCK_DEVICE_TOKEN")
+    if token:
+        return token
+
+    dotenv = Path(__file__).resolve().parents[1] / ".env"
+    if not dotenv.exists():
+        return None
+    for line in dotenv.read_text(encoding="utf-8").splitlines():
+        name, separator, value = line.partition("=")
+        if separator and name.strip() == "WRISTLY_MOCK_DEVICE_TOKEN":
+            return value.strip()
+    return None
 
 
 def create_mock_batch(device_id: str, minutes: int, seed: int | None = None) -> dict:
@@ -60,11 +78,14 @@ def create_mock_batch(device_id: str, minutes: int, seed: int | None = None) -> 
     }
 
 
-def upload_batch(url: str, batch: dict) -> dict:
+def upload_batch(url: str, batch: dict, token: str) -> dict:
     request = Request(
         url=url,
         data=json.dumps(batch).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {token}",
+        },
         method="POST",
     )
     with urlopen(request, timeout=10) as response:
@@ -96,8 +117,16 @@ def main() -> None:
         print(json.dumps(batch, indent=2))
         return
 
+    token = load_mock_device_token()
+    if not token:
+        raise SystemExit("WRISTLY_MOCK_DEVICE_TOKEN is missing from backend/.env")
+
     try:
-        response = upload_batch(args.url, batch)
+        response = upload_batch(
+            args.url,
+            batch,
+            token,
+        )
     except HTTPError as error:
         details = error.read().decode("utf-8")
         raise SystemExit(f"Upload rejected ({error.code}): {details}") from error
