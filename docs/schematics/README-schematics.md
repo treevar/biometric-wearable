@@ -9,7 +9,7 @@ This was made in KiCAD just to show the basic connections between the ESP32c3 an
 
 ## Perfboard wiring diagram
 
-This was made using PixilArt to help with routing and creating a to-scale, cutting template. Each tile represents the area around a single via on a 0.1" pitch perfboard. The center pixel represents the actual via with colored vias being occupied. Colored lines represent traces that are connected to the vias that they surround. The MAX30102 sensor is mounted on top; the MPU6050 sensor, 5.1k resistor, and seeed studio xiao ESP32c3 are both mounted on the bottom.
+This was made using Pixilart to help with routing and creating a to-scale, cutting template. Each tile represents the area around a single via on a 0.1" pitch perfboard. The center pixel represents the actual via with colored vias being occupied. Colored lines represent traces that are connected to the vias that they surround. The MAX30102 sensor is mounted on top; the MPU6050 sensor, 5.1k resistor, and seeed studio xiao ESP32c3 are both mounted on the bottom.
 
 ### Color guide
 
