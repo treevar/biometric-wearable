@@ -22,22 +22,23 @@ function eventLoadLevel(name) {
   return 'moderate'
 }
 
-function isToday(value) {
-  const eventDate = new Date(value)
-  const today = new Date()
-  return eventDate.getFullYear() === today.getFullYear() && eventDate.getMonth() === today.getMonth() && eventDate.getDate() === today.getDate()
+function dateKey(value) {
+  const date = typeof value === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(value) ? new Date(`${value}T12:00:00`) : new Date(value)
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, '0')}-${String(date.getDate()).padStart(2, '0')}`
 }
 
-function ScoreCard({ title, icon, score, status, progress, isSleep }) {
-  return <article className="score-card" aria-label={`${title}: ${score} out of 100, ${status}`}>
-    <div className="score-heading"><img src={asset(icon)} alt="" /><h2>{title}</h2></div>
-    <div className="score-ring">
-      <img className="ring-track" src={asset('imgScoreRingTrack')} alt="" />
-      <img className={`ring-progress ${isSleep ? '' : 'fatigue-progress'}`} src={asset(progress)} alt="" />
-      <div className="score-number">{score}<span>/100</span></div>
+function ScoreCard({ title, score, isSleep, onTrends }) {
+  const available = Number.isFinite(score)
+  const level = !available ? 'unknown' : (isSleep ? score >= 80 : score <= 35) ? 'good' : (isSleep ? score >= 60 : score <= 65) ? 'fair' : 'poor'
+  const status = !available ? 'No data' : isSleep ? { good: 'Good', fair: 'Fair', poor: 'Poor' }[level] : { good: 'Low', fair: 'Moderate', poor: 'High' }[level]
+  return <article className="score-card" aria-label={available ? `${title}: ${score} out of 100, ${status}` : `${title}: no data for this day`}>
+    <div className={`score-ring score-${level}`}>
+      <svg viewBox="0 0 144 144" aria-hidden="true"><circle className="ring-track" cx="72" cy="72" r="65" /><circle className="ring-progress" cx="72" cy="72" r="65" pathLength="100" strokeDasharray={`${available ? Math.max(0, Math.min(100, score)) : 0} 100`} /></svg>
+      <div className="score-number">{available ? score : '—'}<span>/100</span></div>
     </div>
-    <p className="score-status">{status}</p>
-    {isSleep ? <div className="score-detail"><strong>7h 42m</strong><span>Total sleep duration</span></div> : <p className="fatigue-note">Lower is better</p>}
+    <button className="score-link" onClick={onTrends}>{title}<span aria-hidden="true">›</span></button>
+    <p className={`score-status score-${level}`}>{status}</p>
+    {isSleep ? <div className="score-detail"><strong>{available ? '7h 42m' : '—'}</strong></div> : <p className="fatigue-note">Lower is better</p>}
   </article>
 }
 
@@ -56,6 +57,7 @@ function WeeklyChart({ metric, setMetric }) {
 }
 
 export default function Dashboard() {
+  const [selectedDate, setSelectedDate] = useState(() => new Date())
   const [metric, setMetric] = useState('Sleep')
   const [activeTab, setActiveTab] = useState('Today')
   const [modal, setModal] = useState(null)
@@ -112,7 +114,16 @@ export default function Dashboard() {
   function connectCalendar() {
     window.location.assign(`${apiBaseUrl}/api/calendar/connect`)
   }
-  const todaySchedule = calendarEvents.filter(event => isToday(event.start))
+  const selectedKey = dateKey(selectedDate)
+  const viewingToday = selectedKey === dateKey(new Date())
+  const dayLabel = viewingToday ? 'Today' : selectedDate.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  const todaySchedule = [
+    ...calendarEvents.filter(event => event.start && dateKey(event.start) === selectedKey).map(event => ({ ...event, level: eventLoadLevel(event.name) })),
+    ...activities.filter(activity => activity.date === selectedKey).map(activity => ({ name: `${activity.type} · ${activity.minutes} min`, start: `${activity.date}T12:00:00`, manual: true, level: activity.load || 'moderate' })),
+  ].sort((a, b) => Number(a.manual || false) - Number(b.manual || false) || new Date(a.start) - new Date(b.start))
+  function changeDay(offset) {
+    setSelectedDate(current => { const next = new Date(current); next.setDate(next.getDate() + offset); return next })
+  }
   function saveActivity(event) {
     event.preventDefault()
     const data = new FormData(event.currentTarget)
@@ -122,49 +133,50 @@ export default function Dashboard() {
   }
   function navigate(label) {
     setActiveTab(label)
-    if (label === 'Trends') document.getElementById('weekly-trends').scrollIntoView({ behavior: 'smooth', block: 'center' })
-    else if (label === 'Today') document.querySelector('.dashboard-scroll').scrollTo({ top: 0, behavior: 'smooth' })
-    else setModal(label)
+    if (label === 'Today') { setSelectedDate(new Date()); document.querySelector('.dashboard-scroll').scrollTo({ top: 0, behavior: 'smooth' }) }
+    else if (label === 'Profile') setModal(label)
   }
   return <div className="dashboard">
     <div className="dashboard-scroll">
       <header className="dashboard-header">
-        <div className="greeting-row"><h1>Hi, {name}</h1><button className="connection-pill" onClick={() => { setActiveTab('Profile'); setModal('Profile') }} aria-label="View wearable in profile"><img src={asset('imgFrame')} alt="" /><span>● {wearable ? 'Connected' : 'Waiting'}</span></button></div>
-        <div className="today-row"><strong>Today</strong><span className="wearable-battery" aria-label="Wearable battery"><img src={asset('imgFrame1')} alt="" />{wearable?.battery_percent != null ? `${Math.round(wearable.battery_percent)}%` : '--'}</span></div>
-        <p className="dashboard-date">Wed, Oct 7</p>
+        <div className="day-selector" aria-label="Choose day"><button aria-label="Previous day" onClick={() => changeDay(-1)}>‹</button><button className="selected-day" onClick={() => setSelectedDate(new Date())} aria-label={`${dayLabel}, return to today`}>{dayLabel}</button><button aria-label="Next day" onClick={() => changeDay(1)}>›</button></div>
+        <button className={`device-indicator ${wearable ? 'is-connected' : ''}`} onClick={() => setModal('Profile')} aria-label={`Wearable ${wearable ? 'connected' : 'waiting'}, battery ${wearable?.battery_percent != null ? `${Math.round(wearable.battery_percent)} percent` : 'unavailable'}. Open profile`}><span>{wearable?.battery_percent != null ? `${Math.round(wearable.battery_percent)}%` : '—'}</span><img src={asset('imgFrame6')} alt="" /><i /></button>
       </header>
       <main className="dashboard-content">
+        {activeTab !== 'Trends' ? <>
         <div className="scores-grid">
-          <ScoreCard title="Sleep score" icon="imgFrame2" score={84} status="Good" progress="imgScoreProgress84Percent" isSleep />
-          <ScoreCard title="Mental fatigue" icon="imgFrame3" score={32} status="Low" progress="imgScoreProgress32Percent" />
+          <ScoreCard title="Sleep score" score={viewingToday ? 84 : null} isSleep onTrends={() => { setMetric('Sleep'); setActiveTab('Trends') }} />
+          <ScoreCard title="Mental fatigue" score={viewingToday ? 32 : null} onTrends={() => { setMetric('Mental fatigue'); setActiveTab('Trends') }} />
         </div>
+        <div className="score-legend" aria-label="Score status"><span><i className="good" />Good</span><span><i className="fair" />Fair</span><span><i className="poor" />Poor</span></div>
+        {viewingToday && <p className="score-sample-note">Sample sleep and fatigue scores</p>}
         <section className="wearable-card panel" aria-live="polite">
           <h2>Latest wearable data</h2>
-          {wearable ? <div className="wearable-values">
-            <div><strong>{wearable.heart_rate_bpm ?? '--'}</strong><span>Heart rate (BPM)</span></div>
-            <div><strong>{wearable.movement_count ?? '--'}</strong><span>Movements</span></div>
-            <div><strong>{wearable.movement_level != null ? wearable.movement_level.toFixed(2) : '--'}</strong><span>Movement level</span></div>
-          </div> : <p className="wearable-message">{wearableError || 'Loading wearable data…'}</p>}
+          <div className="wearable-values">
+            <div><strong>{wearable?.heart_rate_bpm ?? '—'}</strong><span>Heart rate (BPM)</span></div>
+            <div><strong>{wearable?.resting_heart_rate_bpm ?? '—'}</strong><span>Resting heart<br />rate (BPM)</span></div>
+            <div><strong>{wearable?.steps != null ? Number(wearable.steps).toLocaleString() : '—'}</strong><span>Steps</span></div>
+          </div>
+          {!wearable && <p className="wearable-message">{wearableError || 'Loading wearable data…'}</p>}
         </section>
         <section className="schedule-card panel" aria-live="polite">
-          <div className="schedule-heading"><h2>Today's schedule</h2><p>Mental load by activity</p></div>
+          <div className="schedule-heading"><h2>{viewingToday ? "Today's schedule" : `${dayLabel} schedule`}</h2><p>Mental load by activity</p></div>
           {calendarLoading ? <p className="calendar-message">Checking your calendar…</p> : todaySchedule.length ? <ul className="schedule-list">{todaySchedule.map((event, index) => {
-            const level = eventLoadLevel(event.name)
-            return <li className={`schedule-event load-${level}`} key={`${event.start}-${index}`}><time dateTime={event.start}>{new Date(event.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time><strong>{event.name}</strong></li>
+            const level = event.level
+            return <li className={`schedule-event load-${level}`} key={`${event.start}-${index}`} aria-label={`${event.name}, ${loadLevels[level].label}`}><time dateTime={event.start}>{event.manual ? 'Manual activity' : /^\d{4}-\d{2}-\d{2}$/.test(event.start) ? 'All day' : new Date(event.start).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</time><strong>{event.name}</strong></li>
           })}</ul> : <p className="calendar-message">{calendarError || (calendarConnected ? 'No events scheduled for today.' : 'Connect Google Calendar from Profile to see today’s schedule.')}</p>}
           <div className="schedule-legend" aria-label="Mental load levels">{Object.entries(loadLevels).map(([level, { label }]) => <span key={level}><i className={`legend-dot load-${level}`} />{label}</span>)}</div>
-          <p className="sample-note">Sample load levels</p>
+          <p className="sample-note">Estimated load · Based on activity type</p>
+          {!viewingToday && <p className="sample-note">Showing loaded calendar events. Earlier events may be unavailable.</p>}
         </section>
-        <WeeklyChart metric={metric} setMetric={setMetric} />
-        <section className="overview-card panel"><h2>Overview</h2><p>Your sleep score for the night before has been really good. You slept more than average and you have a calm day ahead. Your expected to have a mental fatigue score of 50-60 by the end of the day based on your calendar events planned for the day.</p></section>
-        {activities.length > 0 && <section className="activities-card panel" aria-live="polite"><h2>Activities</h2><ul>{activities.map(activity => <li key={activity.id}><strong>{activity.type} · {activity.minutes} min</strong><span>{activity.date}</span>{activity.notes && <p>{activity.notes}</p>}</li>)}</ul></section>}
+        </> : <div className="trends-page"><h1>Trends</h1><WeeklyChart metric={metric} setMetric={setMetric} /><p className="local-note">Example score history. Sleep and fatigue scoring are not connected yet.</p></div>}
       </main>
     </div>
     <button className="add-activity" ref={addButton} aria-label="Add activity manually" onClick={() => { setStorageError(''); setModal('Activity') }}><img src={asset('imgFrame8')} alt="" /></button>
     <nav className="bottom-navigation" aria-label="Main navigation">{navigation.map(([label, icon]) => <button key={label} onClick={() => navigate(label)} aria-current={activeTab === label ? 'page' : undefined}><img src={asset(icon)} alt="" /><span>{label}</span></button>)}</nav>
     <dialog className="dashboard-dialog" ref={dialog} onCancel={() => setModal(null)} onClose={() => { setModal(null); if (activeTab === 'Profile') setActiveTab('Today') }}>
       <div className="dialog-heading"><h2>{modal === 'Activity' ? 'Add activity' : modal}</h2><button type="button" aria-label="Close" onClick={() => setModal(null)}>×</button></div>
-      {modal === 'Activity' && <form onSubmit={saveActivity}><label>Activity<select name="type" defaultValue="Walk"><option>Walk</option><option>Workout</option><option>Study</option><option>Work</option><option>Rest</option><option>Other</option></select></label><label>Duration (minutes)<input name="minutes" type="number" min="1" max="1440" required defaultValue="20" /></label><label>Date<input name="date" type="date" required defaultValue={new Date().toLocaleDateString('en-CA')} /></label><label>Notes (optional)<textarea name="notes" maxLength="500" rows="3" /></label>{storageError && <p role="alert">{storageError}</p>}<p className="local-note">Saved on this device only.</p><button className="primary-button" type="submit">Save activity</button></form>}
+      {modal === 'Activity' && <form onSubmit={saveActivity}><label>Activity<select name="type" defaultValue="Walk"><option>Walk</option><option>Workout</option><option>Study</option><option>Work</option><option>Rest</option><option>Other</option></select></label><label>Duration (minutes)<input name="minutes" type="number" min="1" max="1440" required defaultValue="20" /></label><label>Date<input name="date" type="date" required defaultValue={selectedKey} /></label><label>Notes (optional)<textarea name="notes" maxLength="500" rows="3" /></label>{storageError && <p role="alert">{storageError}</p>}<p className="local-note">Saved on this device only.</p><button className="primary-button" type="submit">Save activity</button></form>}
       {modal === 'Profile' && <div className="profile-content">
         <form onSubmit={event => { event.preventDefault(); const value = new FormData(event.currentTarget).get('name').trim(); if (!value) return; try { localStorage.setItem('wristly-name', JSON.stringify(value)) } catch { return } setName(value) }}><label>Your name<input name="name" required maxLength="24" defaultValue={name} /></label><button className="primary-button">Save name</button></form>
         <section className="profile-section" aria-labelledby="device-settings-title">
