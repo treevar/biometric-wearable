@@ -66,7 +66,7 @@ class SuperMax:
 
         # 5. LED drive amplitudes
         self.current_ir_amp = DEF_IR_AMP
-        self.sensor.set_pulse_amplitude_red(DEF_IR_AMP)
+        self.sensor.set_pulse_amplitude_red(0)
         self.sensor.set_pulse_amplitude_ir(DEF_IR_AMP)
 
         # 6. Clear FIFO hardware pointers

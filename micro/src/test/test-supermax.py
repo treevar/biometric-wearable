@@ -46,7 +46,8 @@ def main():
                           f"Amp: {data.get('ir_amp', 0):>3} | "
                           f"Filt: {data.get('filtered', 0.0):>8.1f} | "
                           f"State: {skin_flag:<7} | "
-                          f"{bpm_str} {ibi_str}{beat_flag}")
+                          f"Est {bpm_str} | Inst: {data.get('instant_bpm')} | {ibi_str}{beat_flag}"
+                          f"")
 
             time.sleep_ms(10)
 
