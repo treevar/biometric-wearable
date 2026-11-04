@@ -1,4 +1,5 @@
 import micropython
+import time
 
 class PPGPeakDetector:
     def __init__(self, sampling_rate_hz=50.0, min_bpm=40.0, max_bpm=180.0):
@@ -72,3 +73,49 @@ class PPGPeakDetector:
         ibis = self.epoch_ibis_ms
         self.epoch_ibis_ms = []
         return ibis
+
+class HeartRateTracker:
+    def __init__(self, alpha=0.15, beta=0.01, min_bpm=40, max_bpm=200):
+        self.estimated_bpm = None  # No hardcoded value; waits for real beats
+        self.alpha = alpha
+        self.beta = beta
+        self.last_update_ms = None
+        self.coasting = False
+        self.min_bpm = min_bpm
+        self.max_bpm = max_bpm
+
+    def reset(self):
+        self.estimated_bpm = None
+        self.last_update_ms = None
+        self.coasting = False
+
+    def update(self, detected_beat, current_time_ms, raw_peak_ibi_ms=None):
+        # 1. State: Uninitialized — wait for the first valid IBI
+        if self.estimated_bpm is None:
+            if detected_beat and raw_peak_ibi_ms is not None:
+                initial_bpm = 60000.0 / raw_peak_ibi_ms
+                if self.min_bpm <= initial_bpm <= self.max_bpm:
+                    self.estimated_bpm = initial_bpm
+                    self.last_update_ms = current_time_ms
+                    self.coasting = False
+            return self.estimated_bpm
+
+        elapsed_ms = time.ticks_diff(current_time_ms, self.last_update_ms)
+
+        # 2. State: Locked & Tracking
+        if detected_beat and raw_peak_ibi_ms is not None:
+            measured_bpm = 60000.0 / raw_peak_ibi_ms
+            
+            # Reject gross outliers before updating state
+            if self.min_bpm <= measured_bpm <= self.max_bpm:
+                residual = measured_bpm - self.estimated_bpm
+                self.estimated_bpm += self.alpha * residual
+                self.last_update_ms = current_time_ms
+                self.coasting = False
+        else:
+            # 3. State: Coasting across brief dropouts
+            expected_ibi_ms = 60000.0 / self.estimated_bpm
+            if elapsed_ms > (expected_ibi_ms * 1.5):
+                self.coasting = True
+
+        return self.estimated_bpm

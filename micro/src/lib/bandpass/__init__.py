@@ -2,10 +2,10 @@ import math
 import micropython
 
 class BiquadBandpass:
-    def __init__(self, sampling_rate_hz=100.0, low_cutoff_hz=0.5, high_cutoff_hz=4.0):
+    def __init__(self, sampling_rate_hz=100.0, low_cutoff_bpm=40, high_cutoff_bpm=200):
         # 1. Warp cutoff frequencies from analog Hz to digital radians
-        warped_low_freq = math.tan(math.pi * low_cutoff_hz / sampling_rate_hz)
-        warped_high_freq = math.tan(math.pi * high_cutoff_hz / sampling_rate_hz)
+        warped_low_freq = math.tan(math.pi * (low_cutoff_bpm / 60) / sampling_rate_hz)
+        warped_high_freq = math.tan(math.pi * (high_cutoff_bpm / 60) / sampling_rate_hz)
         
         passband_bandwidth = warped_high_freq - warped_low_freq
         center_freq_squared = warped_low_freq * warped_high_freq
@@ -59,9 +59,9 @@ class CascadedPPGFilter:
     """
     Passes the signal through two bandpass stages in series for a steeper 4th-order cutoff.
     """
-    def __init__(self, sampling_rate_hz=100.0, low_cutoff_hz=0.5, high_cutoff_hz=4.0):
-        self.first_stage = BiquadBandpass(sampling_rate_hz, low_cutoff_hz, high_cutoff_hz)
-        self.second_stage = BiquadBandpass(sampling_rate_hz, low_cutoff_hz, high_cutoff_hz)
+    def __init__(self, sampling_rate_hz=100.0, low_cutoff_bpm=40, high_cutoff_bpm=200):
+        self.first_stage = BiquadBandpass(sampling_rate_hz, low_cutoff_bpm, high_cutoff_bpm)
+        self.second_stage = BiquadBandpass(sampling_rate_hz, low_cutoff_bpm, high_cutoff_bpm)
 
     def reset(self):
         self.first_stage.reset()
