@@ -45,37 +45,34 @@ class SuperMax:
                     target_raw_low=80000, target_raw_high=100000,
                     auto_recal_ms=3000):
         
-        # 1. Reset chip and wait for full hardware power-cycle
+        # 1. Hardware reset and wait for recovery
         self.sensor.soft_reset()
         time.sleep_ms(50)
 
-        # 2. Force wake-up and configure SpO2 Mode (Red + IR)
-        # Register 0x09: Bit 7 = 0 (Wake), Bits [2:0] = 0b011 (SpO2) -> 0x03
-        self.sensor.i2c_set_register(0x09, 0x03)
-        time.sleep_ms(10)
+        # 2. Wake up chip and set SpO2 Mode (2 = Red + IR)
+        # This internally sets _active_leds = 2 and _multi_led_read_mode = 6
+        self.sensor.wakeup()
+        self.sensor.set_led_mode(2)
 
-        # 3. Particle sensing config (0x0A):
-        # ADC range 16384 (0x60), Sample Rate 400Hz (0x0C), LED Pulse Width 411us (0x03) -> 0x6F
-        self.sensor.i2c_set_register(0x0A, 0x6F)
+        # 3. Particle sensing config
+        self.sensor.set_adc_range(16384)
+        self.sensor.set_sample_rate(sample_rate)
+        self.sensor.set_pulse_width(411)
 
-        # 4. FIFO configuration (0x08):
-        # Sample average 8 (0x60), FIFO Rollover Enable (0x10), Almost Full 15 samples (0x0F) -> 0x7F
-        self.sensor.i2c_set_register(0x08, 0x7F)
+        # 4. FIFO config
+        self.sensor.set_fifo_average(sample_avg)
+        self.sensor.enable_fifo_rollover()
+        self.sensor.set_fifo_almost_full(0x0F)  # 15 samples threshold
 
-        # 5. Inform n-elia driver of sample frame structure (critical for check())
-        self.sensor._active_leds = 2
-        self.sensor._multi_led_read_mode = 6  # 3 bytes Red + 3 bytes IR
-        self.sensor._pulse_width = 3          # 411us unpacked mask
-
-        # 6. Set LED drive currents
+        # 5. LED drive amplitudes
         self.current_ir_amp = DEF_IR_AMP
-        self.sensor.i2c_set_register(0x0C, DEF_IR_AMP) # Red LED
-        self.sensor.i2c_set_register(0x0D, DEF_IR_AMP) # IR LED
+        self.sensor.set_pulse_amplitude_red(DEF_IR_AMP)
+        self.sensor.set_pulse_amplitude_ir(DEF_IR_AMP)
 
-        # 7. Clear FIFO hardware pointers
+        # 6. Clear FIFO hardware pointers
         self.sensor.clear_fifo()
 
-        # 8. Filter / Tracker setup
+        # 7. Setup DSP pipeline & internal state
         self.sample_freq = sample_rate / sample_avg
         self.sample_period_ms = int(1000 // self.sample_freq)
 
@@ -90,23 +87,24 @@ class SuperMax:
 
         self.reset()
 
-        # 9. Attach hardware IRQ on GPIO 4
+        # 8. Attach hardware IRQ on GPIO 4
         self.int_pin.irq(trigger=Pin.IRQ_FALLING, handler=self._on_gpio_irq)
 
-        # 10. Enable A_FULL + DATA_RDY interrupts in 0x02
-        self.sensor.i2c_set_register(0x02, 0xC0)
+        # 9. Enable interrupts via driver functions
+        self.sensor.enable_a_full()
+        self.sensor.enable_data_rdy()
 
-        # 11. Clear interrupt latch to arm the pin
-        _ = self.sensor.i2c_read_register(0x00)
-        _ = self.sensor.i2c_read_register(0x01)
+        # 10. Clear initial status latches so INT floats back HIGH
+        self.sensor.get_int_1()
+        self.sensor.get_int_2()
 
-        # 12. If asserted during setup, prime immediately
+        # 11. Prime initial drain if pin asserted during setup
         if self.int_pin.value() == 0:
             micropython.schedule(self._ref_process_fifo, 0)
 
     def _set_ir_amp(self, amp):
         self.current_ir_amp = amp
-        self.sensor.i2c_set_register(0x0D, amp)
+        self.sensor.set_pulse_amplitude_ir(amp)
 
     def reset(self):
         self.ppg_filter.reset()
@@ -170,8 +168,8 @@ class SuperMax:
     def _process_fifo(self, _):
         self._is_processing = True
         try:
-            # Clear latch
-            _ = self.sensor.i2c_read_register(0x00)
+            # Clear status latch using driver method
+            self.sensor.get_int_1()
             self.sensor.check()
             
             sample_count = self.sensor.available()
