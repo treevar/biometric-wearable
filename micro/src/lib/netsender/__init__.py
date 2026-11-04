@@ -1,13 +1,14 @@
 from batchmanager import BatchManager
 import net
-import requests
+import socket
+import ssl
 import gc
 import time
 from config import netCfg, genCfg
 import util
 import json
 
-HEALTH_CHECK_PERIOD = 60000 # ms between health checks
+HEALTH_CHECK_PERIOD = 60000  # ms between health checks
 EP_HEALTH = "/health/ready"
 EP_BATCH = "/api/readings/batches"
 EP_LIVE_BPM = "/api/readings/live_bpm"
@@ -16,36 +17,161 @@ EP_AUTH = "/AUTH_GET_ENDPOINT"
 def good_code(code: int) -> bool:
     return 200 <= code < 300
 
-# Module for sending data to server
+class NetResponse:
+    """Minimal response wrapper to preserve res.status_code and res.text interface."""
+    def __init__(self, status_code: int, text: str):
+        self.status_code = status_code
+        self.text = text
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_val, exc_tb):
+        pass
+
+
 class NetSender:
     def __init__(self, batch_man: BatchManager | None):
         self._batch_man = batch_man
-        net.initNetCfg() # make sure netcfg is inited
-        self.host = netCfg.get("srv_host")
-        self.port = netCfg.get("srv_port")
+        net.initNetCfg()  # make sure netcfg is inited
+        
+        raw_host = netCfg.get("srv_host")
+        # Strip any existing scheme to get clean hostname/IP
+        if "://" in raw_host:
+            self._use_ssl = raw_host.startswith("https://")
+            self.host = raw_host.split("://", 1)[1]
+        else:
+            self.host = raw_host
+            self._use_ssl = int(netCfg.get("srv_port")) == 443
+
+        self.port = int(netCfg.get("srv_port"))
         self._auth_token = netCfg.get("srv_auth_token")
         self._last_health_check_ticks = None
         self._disable_auth_global = False
+        
+        self._sock = None
 
-    # Make a request to the backend, with auth token if enabled
-    def _req_backend(self, method: str, endpoint: str, content_type: str | None = None, data=None, auth=False) -> requests.Response:
-        url = f"{self.host}:{self.port}{endpoint}"
-        headers = {}
-        if(content_type):
-            headers["Content-Type"] = content_type
-        if(data):
-            headers["Content-Length"] = str(len(data))
+    def _close_sock(self):
+        if self._sock is not None:
+            try:
+                self._sock.close()
+            except Exception:
+                pass
+            self._sock = None
+
+    def _connect(self):
+        self._close_sock()
+        gc.collect()
+
+        raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        raw_sock.settimeout(10.0)
+        
+        addr = socket.getaddrinfo(self.host, self.port)[0][-1]
+        raw_sock.connect(addr)
+
+        if self._use_ssl:
+            # TLS wrap occurs once and remains in heap across subsequent calls
+            self._sock = ssl.wrap_socket(raw_sock, server_hostname=self.host)
+        else:
+            self._sock = raw_sock
+
+    def _req_backend(self, method: str, endpoint: str, content_type: str | None = None, 
+                     data: bytes | str | None = None, auth: bool = False) -> NetResponse:
+        """
+        Maintains a persistent Keep-Alive connection. If the server drops an idle
+        connection, it catches the error, reconnects, and retries once.
+        """
+        # Ensure payload is bytes
+        if data is None:
+            payload_bytes = b""
+        elif isinstance(data, str):
+            payload_bytes = data.encode()
+        elif isinstance(data, (bytes, bytearray)):
+            payload_bytes = data
+        else:
+            payload_bytes = json.dumps(data).encode()
+
+        headers = [
+            f"{method} {endpoint} HTTP/1.1",
+            f"Host: {self.host}:{self.port}",
+            "Connection: keep-alive"
+        ]
+        
+        if content_type:
+            headers.append(f"Content-Type: {content_type}")
+        
+        headers.append(f"Content-Length: {len(payload_bytes)}")
+
         if auth and not self._disable_auth_global:
-            if(not self._auth_token):
+            if not self._auth_token:
                 raise ValueError("Device upload token is not configured")
-            headers["Authorization"] = f"Bearer {self._auth_token}"
-        return requests.request(method, url, headers=headers, data=data)
+            headers.append(f"Authorization: Bearer {self._auth_token}")
+
+        headers.append("")  # Blank line before body
+        raw_header_bytes = "\r\n".join(headers).encode() + b"\r\n"
+
+        for attempt in range(2):
+            try:
+                if self._sock is None:
+                    self._connect()
+
+                # Send headers and payload
+                self._sock.write(raw_header_bytes)
+                if payload_bytes:
+                    self._sock.write(payload_bytes)
+
+                # Parse status line (e.g., HTTP/1.1 200 OK)
+                status_line = self._sock.readline()
+                if not status_line:
+                    raise OSError("Remote closed keep-alive socket")
+
+                status_line_str = status_line.decode()
+                parts = status_line_str.strip().split(" ", 2)
+                status_code = int(parts[1])
+
+                # Drain response headers
+                content_len = 0
+                is_chunked = False
+                while True:
+                    line = self._sock.readline()
+                    if line == b"\r\n" or not line:
+                        break
+                    line_str = line.decode().lower()
+                    if line_str.startswith("content-length:"):
+                        content_len = int(line_str.split(":", 1)[1].strip())
+                    elif line_str.startswith("transfer-encoding:") and "chunked" in line_str:
+                        is_chunked = True
+
+                # Drain response body to ensure socket buffer remains clean for next request
+                resp_text = ""
+                if is_chunked:
+                    # Minimal chunked body drainer
+                    chunks = []
+                    while True:
+                        chunk_size_line = self._sock.readline().decode().strip()
+                        chunk_size = int(chunk_size_line, 16) if chunk_size_line else 0
+                        if chunk_size == 0:
+                            self._sock.readline()  # trailing \r\n
+                            break
+                        chunks.append(self._sock.read(chunk_size).decode())
+                        self._sock.readline()  # \r\n after chunk
+                    resp_text = "".join(chunks)
+                elif content_len > 0:
+                    resp_text = self._sock.read(content_len).decode()
+
+                return NetResponse(status_code, resp_text)
+
+            except Exception as e:
+                self._close_sock()
+                if attempt == 1:
+                    raise e
 
     # Checks health if either last check failed or HEALTH_CHECK_PERIOD ms has passed since last check
     def _check_health_if_time(self):
-        if(self._last_health_check_ticks == None or time.ticks_diff(time.ticks_ms(), self._last_health_check_ticks) >= HEALTH_CHECK_PERIOD):
+        now = time.ticks_ms()
+        if self._last_health_check_ticks is None or time.ticks_diff(now, self._last_health_check_ticks) >= HEALTH_CHECK_PERIOD:
             self.check_health()
-        return self._last_health_check_ticks != None
+        return self._last_health_check_ticks is not None
 
     # Query health endpoint
     def check_health(self):
@@ -54,7 +180,7 @@ class NetSender:
                 if res.status_code == 200:
                     self._last_health_check_ticks = time.ticks_ms()
                     return True
-                else: # 503 if database conn is down
+                else:  # 503 if database conn is down
                     self._last_health_check_ticks = None
                     return False
         except Exception as e:
@@ -64,49 +190,47 @@ class NetSender:
 
     # Upload specified batch file, returns whether successful or not
     def send_batch(self, batch_file_path: str) -> bool:
-        if(not self._check_health_if_time()):
+        if not self._check_health_if_time():
             print("Server is not up")
             return False
         payload = None
         try:
-            # Read the ~3.7 KB file into RAM
             with open(batch_file_path, "rb") as f:
                 payload = f.read()
 
-            # Send with stock urequests
             with self._req_backend("POST", EP_BATCH, net.HTTP_CONTENT_JSON, payload, auth=True) as res:
-                if(not good_code(res.status_code)):
+                if not good_code(res.status_code):
                     print(f"Error uploading batch {batch_file_path}, status code {res.status_code}: {res.text}")
-                else:
-                    return True
+                    return False
+                return True
 
         except Exception as e:
             print(f"[Upload] Failed for {batch_file_path}: {e}")
+            return False
         finally:
             del payload
             gc.collect()
-        return False
 
     # Tries sending all batches in flash, returning early on batch upload failure
     def send_batches(self) -> bool:
-        if(self._batch_man == None):
-            print("no batchmanager attatched to send batches")
+        if self._batch_man is None:
+            print("no batchmanager attached to send batches")
             return False
         batch = self._batch_man.get_earliest()
         while batch:
             success = self.send_batch(batch)
-            if(not success):
+            if not success:
                 return False
             self._batch_man.rm_earliest()
             batch = self._batch_man.get_earliest()
         return True
-        
+
     def send_live_bpm(self, bpm: int | float) -> bool:
         data = {
             'device_id': genCfg.get("id"),
             'heart_rate_bpm': str(bpm),
             'recorded_at': util.format_iso8601(time.time())
         }
-        data = json.dumps(data)
-        with self._req_backend("POST", EP_LIVE_BPM, net.HTTP_CONTENT_JSON, data, True) as res:
+        encoded = json.dumps(data)
+        with self._req_backend("POST", EP_LIVE_BPM, net.HTTP_CONTENT_JSON, encoded, auth=True) as res:
             return good_code(res.status_code)

@@ -53,12 +53,13 @@ def main():
                         else:
                             print("Failed sending live bpm")
                         print(gc.mem_free())
-            gc.collect()
+            #gc.collect()
             time.sleep_ms(10)
 
     except KeyboardInterrupt:
         print("\nStopping monitor...")
         hr_sensor._set_ir_amp(0)
+        net_sender._close_sock()
 main()
 
 
