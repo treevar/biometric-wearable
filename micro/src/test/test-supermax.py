@@ -3,7 +3,7 @@ from supermax import SuperMax
 
 SDA_PIN = 6
 SCL_PIN = 7
-INT_PIN = 4
+INT_PIN = 8
 
 PRINT_INTERVAL_MS = 500  # Telemetry update cadence when not hitting a beat
 
