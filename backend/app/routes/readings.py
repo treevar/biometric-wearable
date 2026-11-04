@@ -255,6 +255,7 @@ def upload_batch(
         batch_id=batch.batch_id,
     )
 
+STALE_LIVE_BPM_RM_TIME = 10 # Seconds
 # stores live bpm for each device
 live_bpm = {}
 
@@ -282,4 +283,11 @@ def send_live_bpm(data: LiveBPMRequest):
     cur_bpm = live_bpm.get(data.device_id)
     if(not cur_bpm): # No data from device yet
         return Response(status_code=status.HTTP_204_NO_CONTENT)
+    
+    bpm_timestamp = datetime.fromisoformat(cur_bpm.recorded_at)
+    time_since_last_bpm = (datetime.now(timezone.utc) - bpm_timestamp).total_seconds()
+    if(time_since_last_bpm > STALE_LIVE_BPM_RM_TIME):
+        live_bpm.set(data.device_id, {})
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    
     return cur_bpm
