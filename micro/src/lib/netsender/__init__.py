@@ -5,11 +5,12 @@ import gc
 import time
 from config import netCfg, genCfg
 import util
+import json
 
 HEALTH_CHECK_PERIOD = 60000 # ms between health checks
 EP_HEALTH = "/health/ready"
 EP_BATCH = "/api/readings/batches"
-EP_LIVE_BPM = "api/readings/live_bpm"
+EP_LIVE_BPM = "/api/readings/live_bpm"
 EP_AUTH = "/AUTH_GET_ENDPOINT"
 
 def good_code(code: int) -> bool:
@@ -17,13 +18,14 @@ def good_code(code: int) -> bool:
 
 # Module for sending data to server
 class NetSender:
-    def __init__(self, batch_man: BatchManager):
+    def __init__(self, batch_man: BatchManager | None):
         self._batch_man = batch_man
         net.initNetCfg() # make sure netcfg is inited
         self.host = netCfg.get("srv_host")
         self.port = netCfg.get("srv_port")
         self._auth_token = netCfg.get("srv_auth_token")
         self._last_health_check_ticks = None
+        self._disable_auth_global = False
 
     # Make a request to the backend, with auth token if enabled
     def _req_backend(self, method: str, endpoint: str, content_type: str | None = None, data=None, auth=False) -> requests.Response:
@@ -33,7 +35,7 @@ class NetSender:
             headers["Content-Type"] = content_type
         if(data):
             headers["Content-Length"] = str(len(data))
-        if auth:
+        if auth and not self._disable_auth_global:
             if(not self._auth_token):
                 raise ValueError("Device upload token is not configured")
             headers["Authorization"] = f"Bearer {self._auth_token}"
@@ -87,6 +89,9 @@ class NetSender:
 
     # Tries sending all batches in flash, returning early on batch upload failure
     def send_batches(self) -> bool:
+        if(self._batch_man == None):
+            print("no batchmanager attatched to send batches")
+            return False
         batch = self._batch_man.get_earliest()
         while batch:
             success = self.send_batch(batch)
@@ -96,11 +101,12 @@ class NetSender:
             batch = self._batch_man.get_earliest()
         return True
         
-    def send_live_bpm(self, bpm: int) -> bool:
+    def send_live_bpm(self, bpm: int | float) -> bool:
         data = {
             'device_id': genCfg.get("id"),
-            'heart_rate_bpm': bpm,
+            'heart_rate_bpm': str(bpm),
             'recorded_at': util.format_iso8601(time.time())
         }
-        with self._req_backend("POST", EP_LIVE_BPM, net.HTTP_CONTENT_JSON, data) as res:
+        data = json.dumps(data)
+        with self._req_backend("POST", EP_LIVE_BPM, net.HTTP_CONTENT_JSON, data, True) as res:
             return good_code(res.status_code)
