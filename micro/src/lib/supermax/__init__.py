@@ -5,74 +5,122 @@ import max30102
 from bandpass import CascadedPPGFilter
 from peakdetector import PPGPeakDetector, HeartRateTracker
 
+# Preallocate buffer for emergency exception formatting in ISR contexts
 micropython.alloc_emergency_exception_buf(128)
 
 DEF_IR_AMP = 63  # [0-255] ~12.5 mA baseline
+
+
+class MaxReading:
+    __slots__ = (
+        "bpm",
+        "instant_bpm",
+        "beat",
+        "raw_ibi_ms",
+        "ir_raw",
+        "ir_filtered",
+        "ir_amp",
+        "coasting",
+        "skin"
+    )
+
+    def __init__(self,
+                 bpm=None, instant_bpm=None, beat=False,
+                 raw_ibi_ms=None,
+                 ir_raw=0, ir_filtered=0.0, ir_amp=DEF_IR_AMP,
+                 coasting=False, skin=False):
+        self.bpm = bpm
+        self.instant_bpm = instant_bpm
+        self.beat = beat
+        self.raw_ibi_ms = raw_ibi_ms
+        self.ir_raw = ir_raw
+        self.ir_filtered = ir_filtered
+        self.ir_amp = ir_amp
+        self.coasting = coasting
+        self.skin = skin
+
+    def copy_from(self, other):
+        for slot in self.__slots__:
+            setattr(self, slot, getattr(other, slot))
+
 
 class SuperMax:
     def __init__(self, sda_pin, scl_pin, int_pin):
         self.i2c = I2C(0, scl=Pin(scl_pin), sda=Pin(sda_pin), freq=400_000)
         devices = self.i2c.scan()
         if max30102.MAX3010X_I2C_ADDRESS not in devices:
-            raise RuntimeError(f"MAX30102 ({hex(max30102.MAX3010X_I2C_ADDRESS)}) not responding. Check wiring.")
-            
+            raise RuntimeError(
+                f"MAX30102 ({hex(max30102.MAX3010X_I2C_ADDRESS)}) not responding. Check wiring."
+            )
+
         self.sensor = max30102.MAX30102(i2c=self.i2c)
         self.int_pin = Pin(int_pin, Pin.IN, Pin.PULL_UP)
 
         self._ref_process_fifo = self._process_fifo
 
-        self._buffers = [
-            {
-                "bpm": None, "instant_bpm": None, "beat": False, 
-                "raw_ibi_ms": None, "ir_raw": 0, "ir_amp": DEF_IR_AMP, 
-                "coasting": False, "filtered": 0.0, "skin": False
-            },
-            {
-                "bpm": None, "instant_bpm": None, "beat": False, 
-                "raw_ibi_ms": None, "ir_raw": 0, "ir_amp": DEF_IR_AMP, 
-                "coasting": False, "filtered": 0.0, "skin": False
-            }
-        ]
-        
+        # Double buffers for Seqlock atomic reads
+        self._buffers = [MaxReading(), MaxReading()]
+        self._last_beat_buffer = MaxReading()
+
         self._write_idx = 0
         self._seq = 0
         self._is_processing = False
 
-    def setup(self, sample_rate=400, sample_avg=8, 
-                    min_bpm=40, max_bpm=200, 
-                    skin_thresh=30000, 
-                    tracker_alpha=0.15, tracker_beta=0.01, 
+    def setup(self, sample_rate=400, sample_avg=8,
+                    min_bpm=40, max_bpm=200,
+                    skin_thresh=30000,
+                    tracker_alpha=0.15, tracker_beta=0.01,
                     target_raw_low=80000, target_raw_high=100000,
-                    auto_recal_ms=3000):
-        
-        # 1. Hardware reset and wait for recovery
+                    auto_recal_ms=3000,
+                    fifo_samples=17):
+
+        # --- 1. Reset and Idle Staging ---
         self.sensor.soft_reset()
-        time.sleep_ms(50)
+        time.sleep_ms(100)
 
-        # 2. Wake up chip and set SpO2 Mode (2 = Red + IR)
-        # This internally sets _active_leds = 2 and _multi_led_read_mode = 6
-        self.sensor.wakeup()
-        self.sensor.set_led_mode(2)
+        self.sensor.shutdown()
+        time.sleep_ms(20)
 
-        # 3. Particle sensing config
-        self.sensor.set_adc_range(16384)
-        self.sensor.set_sample_rate(sample_rate)
-        self.sensor.set_pulse_width(411)
-
-        # 4. FIFO config
+        # --- 2. FIFO & Sample Configuration ---
+        self.fifo_samples=fifo_samples
         self.sensor.set_fifo_average(sample_avg)
-        self.sensor.enable_fifo_rollover()
-        self.sensor.set_fifo_almost_full(0x0F)  # 15 samples threshold
+        self.sensor.disable_fifo_rollover()
 
-        # 5. LED drive amplitudes
+        # Inverted watermark register: (32 - target_samples)
+        safe_samples = max(17, min(32, fifo_samples))
+        self.sensor.set_fifo_almost_full(32 - safe_samples)
+
+        # 400 Hz raw, 215us width
+        self.sensor.set_pulse_width(215)
+        self.sensor.set_sample_rate(sample_rate)
+
+        # --- 3. Mode & Slot Configuration: IR Only ---
+        self.sensor.set_bitmask(
+            max30102.MAX30105_MODE_CONFIG,
+            max30102.MAX30105_MODE_MASK,
+            max30102.MAX30105_MODE_MULTI_LED
+        )
+        self.sensor.disable_slots()
+        self.sensor.enable_slot(1, max30102.SLOT_IR_LED)
+
+        # Drive currents
         self.current_ir_amp = DEF_IR_AMP
-        self.sensor.set_pulse_amplitude_red(0)
-        self.sensor.set_pulse_amplitude_ir(DEF_IR_AMP)
+        self.sensor.set_pulse_amplitude_red(0x00)
+        self.sensor.set_pulse_amplitude_ir(self.current_ir_amp)
 
-        # 6. Clear FIFO hardware pointers
+        # --- 4. Interrupt Configuration ---
+        self.sensor.i2c_set_register(max30102.MAX30105_INT_ENABLE_2, 0x00)
+        self.sensor.enable_a_full()
+
+        # --- 5. Zero Pointers & Flush Latches ---
         self.sensor.clear_fifo()
+        _ = self.sensor.get_int_1()
+        _ = self.sensor.get_int_2()
+        time.sleep_ms(10)
+        _ = self.sensor.get_int_1()
+        _ = self.sensor.get_int_2()
 
-        # 7. Setup DSP pipeline & internal state
+        # --- 6. DSP Pipeline & Internal State ---
         self.sample_freq = sample_rate / sample_avg
         self.sample_period_ms = int(1000 // self.sample_freq)
 
@@ -87,18 +135,13 @@ class SuperMax:
 
         self.reset()
 
-        # 8. Attach hardware IRQ on GPIO 4
+        # --- 7. Attach Hardware IRQ ---
         self.int_pin.irq(trigger=Pin.IRQ_FALLING, handler=self._on_gpio_irq)
 
-        # 9. Enable interrupts via driver functions
-        self.sensor.enable_a_full()
-        self.sensor.enable_data_rdy()
+        # --- 8. Wake Sensor into Sampling Mode ---
+        self.sensor.wakeup()
 
-        # 10. Clear initial status latches so INT floats back HIGH
-        self.sensor.get_int_1()
-        self.sensor.get_int_2()
-
-        # 11. Prime initial drain if pin asserted during setup
+        # Prime drain if asserted during boot
         if self.int_pin.value() == 0:
             micropython.schedule(self._ref_process_fifo, 0)
 
@@ -118,13 +161,16 @@ class SuperMax:
 
         self._seq += 1
         for buf in self._buffers:
-            buf["bpm"] = None
-            buf["instant_bpm"] = None
-            buf["beat"] = False
-            buf["raw_ibi_ms"] = None
-            buf["coasting"] = False
-            buf["filtered"] = 0.0
-            buf["skin"] = False
+            buf.bpm = None
+            buf.instant_bpm = None
+            buf.beat = False
+            buf.raw_ibi_ms = None
+            buf.ir_raw = 0
+            buf.ir_filtered = 0.0
+            buf.ir_amp = DEF_IR_AMP
+            buf.coasting = False
+            buf.skin = False
+        self._last_beat_buffer = MaxReading()
         self._seq += 1
 
     def do_agc(self, ir_raw):
@@ -132,9 +178,9 @@ class SuperMax:
             if self.current_ir_amp != DEF_IR_AMP:
                 self._set_ir_amp(DEF_IR_AMP)
         elif ir_raw < self.target_raw_low and self.current_ir_amp < 240:
-            self._set_ir_amp(self.current_ir_amp + 2)
+            self._set_ir_amp(self.current_ir_amp + self.fifo_samples//4)
         elif ir_raw > self.target_raw_high and self.current_ir_amp > 15:
-            self._set_ir_amp(self.current_ir_amp - 2)
+            self._set_ir_amp(self.current_ir_amp - self.fifo_samples//2)
 
     def check_skin_present(self, ir_raw, cur_time):
         if ir_raw < self.skin_threshold:
@@ -158,52 +204,64 @@ class SuperMax:
             self.last_beat_clock = cur_time
 
     def _on_gpio_irq(self, pin):
-        if self._is_processing:
-            return
-        try:
-            micropython.schedule(self._ref_process_fifo, 0)
-        except RuntimeError:
-            pass
+        if not self._is_processing:
+            try:
+                micropython.schedule(self._ref_process_fifo, 0)
+            except RuntimeError:
+                pass
 
     def _process_fifo(self, _):
         self._is_processing = True
         try:
-            # Clear status latch using driver method
-            self.sensor.get_int_1()
-            self.sensor.check()
-            
-            sample_count = self.sensor.available()
-            if sample_count == 0:
+            # 1. Snapshot pointers
+            wr = ord(self.sensor.get_write_pointer()) & 0x1F
+            rd = ord(self.sensor.get_read_pointer()) & 0x1F
+            ovf = ord(self.sensor.i2c_read_register(max30102.MAX30105_FIFO_OVERFLOW))
+
+            available_samples = (wr - rd) if wr >= rd else ((wr + 32) - rd)
+            if available_samples == 0 and ovf > 0:
+                available_samples = 32
+
+            if available_samples == 0:
                 return
+
+            # 2. Burst read all FIFO bytes (Slot 1 active = 3 bytes per sample)
+            raw_bytes = self.sensor.i2c_read_register(
+                max30102.MAX30105_FIFO_DATA, available_samples * 3
+            )
+            drained_samples = len(raw_bytes) // 3
 
             drain_finish_time = time.ticks_ms()
             batch_start_time = time.ticks_add(
-                drain_finish_time, -((sample_count - 1) * self.sample_period_ms)
+                drain_finish_time, -((drained_samples - 1) * self.sample_period_ms)
             )
 
-            read_samples = 0
-
-            while self.sensor.available():
-                _ = self.sensor.pop_red_from_storage()
-                ir_raw = self.sensor.pop_ir_from_storage()
+            current_time = batch_start_time
+            ir_raw = 0
+            ir_filtered = 0.0
+            beat_found_in_batch = False
+            write_to_buf = False
+            self._last_beat_buffer.beat = False
+            raw_ibi = 0.0
+            # 3. Process each sample in the burst
+            for i in range(drained_samples):
+                write_to_buf = False
+                chunk = raw_bytes[i * 3 : (i + 1) * 3]
+                ir_raw = self.sensor.fifo_bytes_to_int(chunk)
 
                 current_time = time.ticks_add(
-                    batch_start_time, read_samples * self.sample_period_ms
+                    batch_start_time, i * self.sample_period_ms
                 )
-                read_samples += 1
                 self.sample_count += 1
 
-                self.do_agc(ir_raw)
                 skin_ok = self.check_skin_present(ir_raw, current_time)
 
-                clean_val = 0.0
-                beat_detected_this_sample = False
-                last_raw_ibi = None
+                ir_filtered = 0.0
 
                 if skin_ok:
                     self.do_watchdog(current_time)
-                    clean_val = self.ppg_filter.process(-ir_raw)
-                    is_beat = self.peak_detector.process(clean_val)
+                    ir_filtered = self.ppg_filter.process(-ir_raw)
+                    is_beat = self.peak_detector.process(ir_filtered)
 
                     if is_beat:
                         self.last_beat_clock = current_time
@@ -213,43 +271,70 @@ class SuperMax:
                         elif self.peak_detector.recent_ibis_ms:
                             raw_ibi = self.peak_detector.recent_ibis_ms[-1]
                             if self.peak_detector.min_ibi_ms <= raw_ibi <= self.peak_detector.max_ibi_ms:
-                                beat_detected_this_sample = True
-                                last_raw_ibi = raw_ibi
+                                beat_found_in_batch = True
                                 self.tracker.update(True, current_time, raw_ibi)
+                                write_to_buf = True
+                if(write_to_buf or (i == drained_samples-1 and not self._last_beat_buffer.beat)):
+                    buf = self._last_beat_buffer
+                    buf.ir_raw = ir_raw
+                    buf.ir_filtered = ir_filtered
+                    buf.ir_amp = self.current_ir_amp
+                    buf.skin = skin_ok
+                    buf.beat = True
+                    buf.bpm = round(self.tracker.estimated_bpm, 1) if self.tracker.estimated_bpm is not None else None
+                    buf.instant_bpm = round(60000.0 / raw_ibi, 1) if raw_ibi else None
+                    buf.raw_ibi_ms = round(raw_ibi, 1) if raw_ibi else None
+                                
+            self.do_agc(ir_raw)
+            # 4. Atomic Seqlock update to next double buffer
+            self._seq += 1
 
-                # Publish sample to Seqlock dual-buffer
-                self._seq += 1
+            target_buf = self._buffers[self._write_idx]
+            target_buf.ir_raw = ir_raw
+            target_buf.ir_filtered = ir_filtered
+            target_buf.ir_amp = self.current_ir_amp
+            target_buf.skin = self.skin_present
+            target_buf.beat = beat_found_in_batch
 
-                target_buf = self._buffers[self._write_idx]
-                target_buf["ir_raw"] = ir_raw
-                target_buf["filtered"] = clean_val
-                target_buf["ir_amp"] = self.current_ir_amp
-                target_buf["skin"] = skin_ok
-                target_buf["beat"] = beat_detected_this_sample
-                target_buf["bpm"] = round(self.tracker.estimated_bpm, 1) if self.tracker.estimated_bpm is not None else None
-                target_buf["instant_bpm"] = round(60000.0 / last_raw_ibi, 1) if last_raw_ibi else None
-                target_buf["raw_ibi_ms"] = round(last_raw_ibi, 1) if last_raw_ibi else None
+            if beat_found_in_batch:
+                target_buf.bpm = self._last_beat_buffer.bpm
+                target_buf.instant_bpm = self._last_beat_buffer.instant_bpm
+                target_buf.raw_ibi_ms = self._last_beat_buffer.raw_ibi_ms
 
-                self._write_idx = 1 - self._write_idx
-                self._seq += 1
+            self._write_idx = 1 - self._write_idx
+            self._seq += 1
 
         finally:
+            # 5. Clear status registers to release open-drain FET back to 3.3V
+            _ = ord(self.sensor.get_int_1())
+            _ = ord(self.sensor.get_int_2())
             self._is_processing = False
-            # If INT line re-asserted while processing, schedule drain immediately
+
             if self.int_pin.value() == 0:
                 try:
                     micropython.schedule(self._ref_process_fifo, 0)
                 except RuntimeError:
                     pass
 
-    def get_latest(self):
+    def get_latest(self, out_obj=None):
+        """
+        Reads the latest telemetry atomicaly using the Seqlock.
+        Optionally copies into a caller-supplied MaxReading instance (out_obj)
+        to prevent any heap allocation in caller loops.
+        """
         while True:
             seq_before = self._seq
             if seq_before & 1:
                 continue
 
             read_idx = 1 - self._write_idx
-            result = self._buffers[read_idx]
+            src = self._buffers[read_idx]
+
+            if out_obj is not None:
+                out_obj.copy_from(src)
+                result = out_obj
+            else:
+                result = src
 
             seq_after = self._seq
             if seq_before == seq_after:

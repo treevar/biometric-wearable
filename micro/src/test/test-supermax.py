@@ -16,7 +16,8 @@ def main():
         sample_avg=8,
         skin_thresh=30000,
         target_raw_low=80000,
-        target_raw_high=100000
+        target_raw_high=100000,
+        fifo_samples=17
     )
 
     last_seen_seq = 0
@@ -24,34 +25,34 @@ def main():
 
     try:
         while True:
+            now = time.ticks_ms()
             data, seq = hr_sensor.get_latest()
 
-            if seq != last_seen_seq:
-                last_seen_seq = seq
-                now = time.ticks_ms()
+            new_beat_arrived = (seq != last_seen_seq) and data.beat
+            interval_expired = time.ticks_diff(now, last_print_tick) >= PRINT_INTERVAL_MS
 
-                # Print instantly on detected beat, or throttle background status
-                is_beat = data.get("beat", False)
-                interval_expired = time.ticks_diff(now, last_print_tick) >= PRINT_INTERVAL_MS
+            if new_beat_arrived or interval_expired:
+                last_print_tick = now
+                if new_beat_arrived:
+                    last_seen_seq = seq
 
-                if is_beat or interval_expired:
-                    last_print_tick = now
+                skin_flag = "SKIN_ON" if data.skin else "NO_SKIN"
+                beat_flag = " ♥ [BEAT]" if new_beat_arrived else ""
+                bpm_str = f"BPM: {data.bpm:>5.1f}" if data.bpm is not None else "BPM:   ---"
+                inst_str = f"{data.instant_bpm:>5.1f}" if data.instant_bpm is not None else "  ---"
+                ibi_str = f"IBI: {data.raw_ibi_ms:>5.1f}ms" if data.raw_ibi_ms is not None else "IBI:   ---ms"
 
-                    skin_flag = "SKIN_ON" if data.get("skin") else "NO_SKIN"
-                    beat_flag = " ♥ [BEAT]" if is_beat else ""
-                    bpm_str = f"BPM: {data['bpm']:>5.1f}" if data.get("bpm") else "BPM: ---"
-                    ibi_str = f"IBI: {data['raw_ibi_ms']}ms" if data.get("raw_ibi_ms") else ""
-
-                    print(f"IR: {data.get('ir_raw', 0):>6} | "
-                          f"Amp: {data.get('ir_amp', 0):>3} | "
-                          f"Filt: {data.get('filtered', 0.0):>8.1f} | "
-                          f"State: {skin_flag:<7} | "
-                          f"Est {bpm_str} | Inst: {data.get('instant_bpm')} | {ibi_str}{beat_flag}"
-                          f"")
+                print(f"IR: {data.ir_raw:>6} | "
+                      f"Amp: {data.ir_amp:>3} | "
+                      f"Filt: {data.ir_filtered:>8.1f} | "
+                      f"State: {skin_flag:<7} | "
+                      f"Est {bpm_str} | Inst: {inst_str} | {ibi_str}{beat_flag}")
 
             time.sleep_ms(10)
 
     except KeyboardInterrupt:
         print("\nStopping monitor...")
         hr_sensor._set_ir_amp(0)
+        hr_sensor.sensor.shutdown()
+
 main()
