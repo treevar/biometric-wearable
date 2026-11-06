@@ -228,7 +228,7 @@ class NetSender:
     def send_live_bpm(self, bpm: int | float) -> bool:
         data = {
             'device_id': genCfg.get("id"),
-            'heart_rate_bpm': str(bpm),
+            'heart_rate_bpm': int(bpm),
             'recorded_at': util.format_iso8601(time.time())
         }
         encoded = json.dumps(data)
