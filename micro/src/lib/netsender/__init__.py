@@ -50,8 +50,10 @@ class NetSender:
         self._disable_auth_global = False
         
         self._sock = None
+        self._raw_sock = None
 
     def _close_sock(self):
+        """Cleanly releases both the TLS wrapper and the underlying TCP socket."""
         if self._sock is not None:
             try:
                 self._sock.close()
@@ -59,22 +61,38 @@ class NetSender:
                 pass
             self._sock = None
 
+        if self._raw_sock is not None:
+            try:
+                self._raw_sock.close()
+            except Exception:
+                pass
+            self._raw_sock = None
+
+        gc.collect()
+
     def _connect(self):
         self._close_sock()
         gc.collect()
 
         raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         raw_sock.settimeout(10.0)
+        raw_sock.setsockopt(socket.IPPROTO_TCP, 1, 1)  # TCP_NODELAY
         
         addr = socket.getaddrinfo(self.host, self.port)[0][-1]
         raw_sock.connect(addr)
+        self._raw_sock = raw_sock
 
         if self._use_ssl:
-            # TLS wrap occurs once and remains in heap across subsequent calls
-            self._sock = ssl.wrap_socket(raw_sock, server_hostname=self.host)
+            gc.collect()
+            if hasattr(ssl, "SSLContext"):
+                ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                self._sock = ctx.wrap_socket(raw_sock, server_hostname=self.host)
+            else:
+                self._sock = ssl.wrap_socket(raw_sock, server_hostname=self.host, cert_reqs=ssl.CERT_NONE)
         else:
             self._sock = raw_sock
-
     def _req_backend(self, method: str, endpoint: str, content_type: str | None = None, 
                      data: bytes | str | None = None, auth: bool = False) -> NetResponse:
         """

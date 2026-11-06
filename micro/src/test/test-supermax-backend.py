@@ -106,11 +106,23 @@ def main():
             time.sleep_ms(10)
 
     except KeyboardInterrupt:
-        print("\nStopping monitor...")
+        print("\nStopping monitor and closing network sockets...")
         hr_sensor.int_pin.irq(handler=None)
         hr_sensor._set_ir_amp(0)
         hr_sensor.sensor.shutdown()
+        
         net_sender._close_sock()
+
+        # Cycling the interface flushes lwIP's PCB state table from the FreeRTOS C-heap
+        try:
+            wlan = network.WLAN(network.STA_IF)
+            wlan.active(False)
+            time.sleep_ms(100)
+            wlan.active(True)
+        except Exception:
+            pass
+            
+        print("Cleanup complete.")
 
 
 if __name__ == "__main__":
