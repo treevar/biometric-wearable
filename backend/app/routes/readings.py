@@ -38,9 +38,6 @@ class LiveBPMUpload(BaseModel):
     heart_rate_bpm: int
     recorded_at: datetime
 
-class LiveBPMRequest(BaseModel):
-    device_id: str
-
 class LiveBPMResponse(BaseModel):
     heart_rate_bpm: int
     recorded_at: datetime
@@ -276,18 +273,28 @@ def recv_live_bpm(request: Request, data: LiveBPMUpload, authorization: Annotate
     "/live_bpm",
     response_model=LiveBPMResponse,
     responses={
-        status.HTTP_204_NO_CONTENT: {"description": "Device has no data available"}
-    }
+        status.HTTP_204_NO_CONTENT: {
+            "description": "Device has no recent heart-rate data"
+        }
+    },
 )
-def send_live_bpm(data: LiveBPMRequest):
-    cur_bpm = live_bpm.get(data.device_id)
-    if(not cur_bpm): # No data from device yet
+def get_live_bpm(device_id: str):
+    current_bpm = live_bpm.get(device_id)
+
+    if not current_bpm:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
-    
-    bpm_timestamp = datetime.fromisoformat(cur_bpm.recorded_at)
-    time_since_last_bpm = (datetime.now(timezone.utc) - bpm_timestamp).total_seconds()
-    if(time_since_last_bpm > STALE_LIVE_BPM_RM_TIME):
-        live_bpm.set(data.device_id, {})
+
+    bpm_timestamp = current_bpm["recorded_at"]
+
+    if bpm_timestamp.tzinfo is None:
+        bpm_timestamp = bpm_timestamp.replace(tzinfo=timezone.utc)
+
+    seconds_since_reading = (
+        datetime.now(timezone.utc) - bpm_timestamp
+    ).total_seconds()
+
+    if seconds_since_reading > STALE_LIVE_BPM_RM_TIME:
+        live_bpm.pop(device_id, None)
         return Response(status_code=status.HTTP_204_NO_CONTENT)
-    
-    return cur_bpm
+
+    return current_bpm

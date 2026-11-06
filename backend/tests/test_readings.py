@@ -1,10 +1,15 @@
 from unittest.mock import MagicMock, patch
-
+from datetime import datetime, timedelta, timezone
 from fastapi.testclient import TestClient
 
 from app.config import Settings
 from app.main import create_app
-from app.routes.readings import _require_device_access, _save_batch, _token_hash
+from app.routes.readings import (
+    _require_device_access,
+    _save_batch,
+    _token_hash,
+    live_bpm,
+)
 from app.schemas.measurement_batch import MeasurementBatchV1
 
 
@@ -199,3 +204,66 @@ def test_upload_requires_database_configuration():
 
     assert response.status_code == 503
     assert response.json() == {"detail": "Database connection is not configured"}
+
+
+def test_live_bpm_can_be_received_and_read():
+    live_bpm.clear()
+    application = create_app(Settings(_env_file=None))
+
+    reading = {
+        "device_id": "wearable-001",
+        "heart_rate_bpm": 72,
+        "recorded_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+    with patch("app.routes.readings._require_device_access"):
+        with TestClient(application) as client:
+            upload_response = client.post(
+                "/api/readings/live_bpm",
+                json=reading,
+                headers={"Authorization": "Bearer test-device-token"},
+            )
+
+            get_response = client.get(
+                "/api/readings/live_bpm",
+                params={"device_id": "wearable-001"},
+            )
+
+    assert upload_response.status_code == 202
+    assert get_response.status_code == 200
+    assert get_response.json()["heart_rate_bpm"] == 72
+
+    live_bpm.clear()
+
+
+def test_live_bpm_returns_no_content_when_device_has_not_sent_data():
+    live_bpm.clear()
+    application = create_app(Settings(_env_file=None))
+
+    with TestClient(application) as client:
+        response = client.get(
+            "/api/readings/live_bpm",
+            params={"device_id": "wearable-001"},
+        )
+
+    assert response.status_code == 204
+
+
+def test_old_live_bpm_is_not_returned():
+    live_bpm.clear()
+
+    live_bpm["wearable-001"] = {
+        "heart_rate_bpm": 72,
+        "recorded_at": datetime.now(timezone.utc) - timedelta(seconds=11),
+    }
+
+    application = create_app(Settings(_env_file=None))
+
+    with TestClient(application) as client:
+        response = client.get(
+            "/api/readings/live_bpm",
+            params={"device_id": "wearable-001"},
+        )
+
+    assert response.status_code == 204
+    assert "wearable-001" not in live_bpm
