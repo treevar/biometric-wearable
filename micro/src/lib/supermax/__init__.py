@@ -58,13 +58,14 @@ class SuperMax:
 
         self._ref_process_fifo = self._process_fifo
 
-        # Double buffers for Seqlock atomic reads
-        self._buffers = [MaxReading(), MaxReading()]
+        # Fixed preallocated buffers
         self._last_beat_buffer = MaxReading()
+        self._write_buffer = MaxReading()
+        self._read_buffer = MaxReading()
 
-        self._write_idx = 0
         self._seq = 0
         self._is_processing = False
+        self._consecutive_rejected_beats = 0
 
     def setup(self, sample_rate=400, sample_avg=8,
                     min_bpm=40, max_bpm=200,
@@ -72,7 +73,9 @@ class SuperMax:
                     tracker_alpha=0.15, tracker_beta=0.01,
                     target_raw_low=80000, target_raw_high=100000,
                     auto_recal_ms=3000,
-                    fifo_samples=17):
+                    fifo_samples=17,
+                    max_bpm_jump=30.0,
+                    max_consecutive_rejects=3):
 
         # --- 1. Reset and Idle Staging ---
         self.sensor.soft_reset()
@@ -82,15 +85,15 @@ class SuperMax:
         time.sleep_ms(20)
 
         # --- 2. FIFO & Sample Configuration ---
-        self.fifo_samples=fifo_samples
+        self.fifo_samples = fifo_samples
         self.sensor.set_fifo_average(sample_avg)
-        self.sensor.disable_fifo_rollover()
+        self.sensor.enable_fifo_rollover()
 
         # Inverted watermark register: (32 - target_samples)
         safe_samples = max(17, min(32, fifo_samples))
         self.sensor.set_fifo_almost_full(32 - safe_samples)
 
-        # 400 Hz raw, 215us width
+        # 400 Hz raw, 215us pulse width
         self.sensor.set_pulse_width(215)
         self.sensor.set_sample_rate(sample_rate)
 
@@ -132,6 +135,8 @@ class SuperMax:
         self.target_raw_high = target_raw_high
         self.skin_threshold = skin_thresh
         self.auto_recal_ms = auto_recal_ms
+        self.max_bpm_jump = max_bpm_jump
+        self.max_consecutive_rejects = max_consecutive_rejects
 
         self.reset()
 
@@ -141,7 +146,6 @@ class SuperMax:
         # --- 8. Wake Sensor into Sampling Mode ---
         self.sensor.wakeup()
 
-        # Prime drain if asserted during boot
         if self.int_pin.value() == 0:
             micropython.schedule(self._ref_process_fifo, 0)
 
@@ -157,10 +161,11 @@ class SuperMax:
         self.sample_count = 0
         self.last_beat_clock = time.ticks_ms()
         self.warmup_beats_remaining = 3
+        self._consecutive_rejected_beats = 0
         self._set_ir_amp(DEF_IR_AMP)
 
         self._seq += 1
-        for buf in self._buffers:
+        for buf in (self._last_beat_buffer, self._write_buffer, self._read_buffer):
             buf.bpm = None
             buf.instant_bpm = None
             buf.beat = False
@@ -170,7 +175,6 @@ class SuperMax:
             buf.ir_amp = DEF_IR_AMP
             buf.coasting = False
             buf.skin = False
-        self._last_beat_buffer = MaxReading()
         self._seq += 1
 
     def do_agc(self, ir_raw):
@@ -178,9 +182,9 @@ class SuperMax:
             if self.current_ir_amp != DEF_IR_AMP:
                 self._set_ir_amp(DEF_IR_AMP)
         elif ir_raw < self.target_raw_low and self.current_ir_amp < 240:
-            self._set_ir_amp(self.current_ir_amp + self.fifo_samples//4)
+            self._set_ir_amp(self.current_ir_amp + self.fifo_samples // 4)
         elif ir_raw > self.target_raw_high and self.current_ir_amp > 15:
-            self._set_ir_amp(self.current_ir_amp - self.fifo_samples//2)
+            self._set_ir_amp(self.current_ir_amp - self.fifo_samples // 2)
 
     def check_skin_present(self, ir_raw, cur_time):
         if ir_raw < self.skin_threshold:
@@ -193,14 +197,51 @@ class SuperMax:
                 self.tracker.reset()
                 self.last_beat_clock = cur_time
                 self.warmup_beats_remaining = 3
+                self._consecutive_rejected_beats = 0
                 self.skin_present = True
         return self.skin_present
 
+    def check_delta_change(self, candidate_ibi, current_time):
+        accept_beat = True
+        if self.tracker.estimated_bpm is not None:
+            candidate_bpm = 60000.0 / candidate_ibi
+            delta_bpm = abs(candidate_bpm - self.tracker.estimated_bpm)
+            if delta_bpm > self.max_bpm_jump:
+                self._consecutive_rejected_beats += 1
+                # If exceeded breakout threshold, force-accept to re-track
+                if self._consecutive_rejected_beats < self.max_consecutive_rejects:
+                    accept_beat = False
+                else:
+                    self._consecutive_rejected_beats = 0
+            else:
+                self._consecutive_rejected_beats = 0
+        if accept_beat:
+            self.tracker.update(True, current_time, candidate_ibi)
+        return accept_beat
+    
+    def check_good_beat_and_get_ibi(self, ir_filtered, current_time):
+        is_beat = self.peak_detector.process(ir_filtered)
+
+        if is_beat:
+            self.last_beat_clock = current_time
+
+            if self.warmup_beats_remaining > 0:
+                self.warmup_beats_remaining -= 1
+            elif self.peak_detector.recent_ibis_ms:
+                candidate_ibi = self.peak_detector.recent_ibis_ms[-1]
+
+                # Basic physiological boundary check (40 - 200 BPM)
+                if self.peak_detector.min_ibi_ms <= candidate_ibi <= self.peak_detector.max_ibi_ms:
+                    if self.check_delta_change(candidate_ibi, current_time):
+                        return candidate_ibi
+        return None
+                    
     def do_watchdog(self, cur_time):
         if time.ticks_diff(cur_time, self.last_beat_clock) > self.auto_recal_ms:
             self.ppg_filter.reset()
             self.peak_detector.reset()
             self.warmup_beats_remaining = 3
+            self._consecutive_rejected_beats = 0
             self.last_beat_clock = cur_time
 
     def _on_gpio_irq(self, pin):
@@ -209,6 +250,10 @@ class SuperMax:
                 micropython.schedule(self._ref_process_fifo, 0)
             except RuntimeError:
                 pass
+
+    def _get_sample(self, raw_data, i):
+        chunk = raw_data[i * 3 : (i + 1) * 3]
+        return self.sensor.fifo_bytes_to_int(chunk)
 
     def _process_fifo(self, _):
         self._is_processing = True
@@ -225,7 +270,7 @@ class SuperMax:
             if available_samples == 0:
                 return
 
-            # 2. Burst read all FIFO bytes (Slot 1 active = 3 bytes per sample)
+            # 2. Burst read all FIFO bytes (3 bytes per sample)
             raw_bytes = self.sensor.i2c_read_register(
                 max30102.MAX30105_FIFO_DATA, available_samples * 3
             )
@@ -239,15 +284,16 @@ class SuperMax:
             current_time = batch_start_time
             ir_raw = 0
             ir_filtered = 0.0
-            beat_found_in_batch = False
-            write_to_buf = False
+
+            # Reset beat marker for current batch
             self._last_beat_buffer.beat = False
-            raw_ibi = 0.0
-            # 3. Process each sample in the burst
+
+            # 3. Process each sample
             for i in range(drained_samples):
-                write_to_buf = False
-                chunk = raw_bytes[i * 3 : (i + 1) * 3]
-                ir_raw = self.sensor.fifo_bytes_to_int(chunk)
+                write_beat = False
+                raw_ibi = None
+
+                ir_raw = self._get_sample(raw_bytes, i)
 
                 current_time = time.ticks_add(
                     batch_start_time, i * self.sample_period_ms
@@ -255,53 +301,31 @@ class SuperMax:
                 self.sample_count += 1
 
                 skin_ok = self.check_skin_present(ir_raw, current_time)
-
                 ir_filtered = 0.0
 
                 if skin_ok:
-                    self.do_watchdog(current_time)
                     ir_filtered = self.ppg_filter.process(-ir_raw)
-                    is_beat = self.peak_detector.process(ir_filtered)
+                    raw_ibi = self.check_good_beat_and_get_ibi(ir_filtered, current_time)
+                    write_beat = raw_ibi != None
 
-                    if is_beat:
-                        self.last_beat_clock = current_time
-
-                        if self.warmup_beats_remaining > 0:
-                            self.warmup_beats_remaining -= 1
-                        elif self.peak_detector.recent_ibis_ms:
-                            raw_ibi = self.peak_detector.recent_ibis_ms[-1]
-                            if self.peak_detector.min_ibi_ms <= raw_ibi <= self.peak_detector.max_ibi_ms:
-                                beat_found_in_batch = True
-                                self.tracker.update(True, current_time, raw_ibi)
-                                write_to_buf = True
-                if(write_to_buf or (i == drained_samples-1 and not self._last_beat_buffer.beat)):
+                # Latch validated beat, or fallback to the last sample if no beat in batch
+                if write_beat or (i == drained_samples - 1 and not self._last_beat_buffer.beat):
                     buf = self._last_beat_buffer
                     buf.ir_raw = ir_raw
                     buf.ir_filtered = ir_filtered
                     buf.ir_amp = self.current_ir_amp
                     buf.skin = skin_ok
-                    buf.beat = True
+                    buf.beat = write_beat
                     buf.bpm = round(self.tracker.estimated_bpm, 1) if self.tracker.estimated_bpm is not None else None
                     buf.instant_bpm = round(60000.0 / raw_ibi, 1) if raw_ibi else None
                     buf.raw_ibi_ms = round(raw_ibi, 1) if raw_ibi else None
-                                
+            # Run AGC at the end of the burst
             self.do_agc(ir_raw)
-            # 4. Atomic Seqlock update to next double buffer
+            self.do_watchdog(current_time)
+
+            # 4. Atomic Seqlock update to _write_buffer
             self._seq += 1
-
-            target_buf = self._buffers[self._write_idx]
-            target_buf.ir_raw = ir_raw
-            target_buf.ir_filtered = ir_filtered
-            target_buf.ir_amp = self.current_ir_amp
-            target_buf.skin = self.skin_present
-            target_buf.beat = beat_found_in_batch
-
-            if beat_found_in_batch:
-                target_buf.bpm = self._last_beat_buffer.bpm
-                target_buf.instant_bpm = self._last_beat_buffer.instant_bpm
-                target_buf.raw_ibi_ms = self._last_beat_buffer.raw_ibi_ms
-
-            self._write_idx = 1 - self._write_idx
+            self._write_buffer.copy_from(self._last_beat_buffer)
             self._seq += 1
 
         finally:
@@ -316,26 +340,14 @@ class SuperMax:
                 except RuntimeError:
                     pass
 
-    def get_latest(self, out_obj=None):
-        """
-        Reads the latest telemetry atomicaly using the Seqlock.
-        Optionally copies into a caller-supplied MaxReading instance (out_obj)
-        to prevent any heap allocation in caller loops.
-        """
+    def get_latest(self):
         while True:
             seq_before = self._seq
             if seq_before & 1:
                 continue
 
-            read_idx = 1 - self._write_idx
-            src = self._buffers[read_idx]
-
-            if out_obj is not None:
-                out_obj.copy_from(src)
-                result = out_obj
-            else:
-                result = src
+            self._read_buffer.copy_from(self._write_buffer)
 
             seq_after = self._seq
             if seq_before == seq_after:
-                return result, seq_after
+                return self._read_buffer, seq_after
