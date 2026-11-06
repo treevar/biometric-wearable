@@ -84,6 +84,8 @@ class SuperMax:
         self.sensor.shutdown()
         time.sleep_ms(20)
 
+        self.overshot_agc = False
+
         # --- 2. FIFO & Sample Configuration ---
         self.fifo_samples = fifo_samples
         self.sensor.set_fifo_average(sample_avg)
@@ -154,6 +156,7 @@ class SuperMax:
         self.sensor.set_pulse_amplitude_ir(amp)
 
     def reset(self):
+        self.overshot_agc = False
         self.ppg_filter.reset()
         self.peak_detector.reset()
         self.tracker.reset()
@@ -170,13 +173,22 @@ class SuperMax:
         self._seq += 1
 
     def do_agc(self, ir_raw):
+        error = 0
         if ir_raw < self.skin_threshold:
             if self.current_ir_amp != DEF_IR_AMP:
                 self._set_ir_amp(DEF_IR_AMP)
+                return
+        # Under Min
         elif ir_raw < self.target_raw_low and self.current_ir_amp < 240:
-            self._set_ir_amp(self.current_ir_amp + self.fifo_samples // 2)
+            error = self.target_raw_low - ir_raw
+        # Over Max
         elif ir_raw > self.target_raw_high and self.current_ir_amp > 15:
-            self._set_ir_amp(self.current_ir_amp - self.fifo_samples // 2)
+            error = self.target_raw_high - ir_raw
+        # In optimal zone
+        else:
+            return
+        new_amp = min(240, max(10, int(self.current_ir_amp + error * 0.0005)))
+        self._set_ir_amp(new_amp)
 
     def check_skin_present(self, ir_raw, cur_time):
         if ir_raw < self.skin_threshold:
