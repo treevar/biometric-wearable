@@ -8,7 +8,7 @@ from peakdetector import PPGPeakDetector, HeartRateTracker
 # Preallocate buffer for emergency exception formatting in ISR contexts
 micropython.alloc_emergency_exception_buf(128)
 
-DEF_IR_AMP = 63  # [0-255] ~12.5 mA baseline
+DEF_IR_AMP = 20  # [0-255]
 
 
 class MaxReading:
@@ -70,7 +70,7 @@ class SuperMax:
     def setup(self, sample_rate=400, sample_avg=8,
                     min_bpm=40, max_bpm=200,
                     skin_thresh=30000,
-                    tracker_alpha=0.15, tracker_beta=0.01,
+                    tracker_alpha=0.3, tracker_beta=0.02,
                     target_raw_low=80000, target_raw_high=100000,
                     auto_recal_ms=3000,
                     fifo_samples=17,
@@ -174,7 +174,7 @@ class SuperMax:
             if self.current_ir_amp != DEF_IR_AMP:
                 self._set_ir_amp(DEF_IR_AMP)
         elif ir_raw < self.target_raw_low and self.current_ir_amp < 240:
-            self._set_ir_amp(self.current_ir_amp + self.fifo_samples // 4)
+            self._set_ir_amp(self.current_ir_amp + self.fifo_samples // 2)
         elif ir_raw > self.target_raw_high and self.current_ir_amp > 15:
             self._set_ir_amp(self.current_ir_amp - self.fifo_samples // 2)
 
