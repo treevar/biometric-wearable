@@ -75,10 +75,12 @@ class PPGPeakDetector:
         return ibis
 
 class HeartRateTracker:
-    def __init__(self, alpha=0.15, beta=0.01, min_bpm=40, max_bpm=200):
-        self.estimated_bpm = None  # No hardcoded value; waits for real beats
+    def __init__(self, alpha=0.15, beta=0.01, min_bpm=40, max_bpm=200, max_trend=5.0):
+        self.estimated_bpm = None
+        self.trend_bpm_per_sec = 0.0  # Velocity state (BPM / second)
         self.alpha = alpha
         self.beta = beta
+        self.max_trend = max_trend    # Limit acceleration to +/- 5 BPM/sec
         self.last_update_ms = None
         self.coasting = False
         self.min_bpm = min_bpm
@@ -86,6 +88,7 @@ class HeartRateTracker:
 
     def reset(self):
         self.estimated_bpm = None
+        self.trend_bpm_per_sec = 0.0
         self.last_update_ms = None
         self.coasting = False
 
@@ -96,20 +99,46 @@ class HeartRateTracker:
                 initial_bpm = 60000.0 / raw_peak_ibi_ms
                 if self.min_bpm <= initial_bpm <= self.max_bpm:
                     self.estimated_bpm = initial_bpm
+                    self.trend_bpm_per_sec = 0.0
                     self.last_update_ms = current_time_ms
                     self.coasting = False
             return self.estimated_bpm
 
         elapsed_ms = time.ticks_diff(current_time_ms, self.last_update_ms)
+        dt = elapsed_ms / 1000.0  # Convert to seconds for velocity math
 
-        # 2. State: Locked & Tracking
+        if dt <= 0.0:
+            return self.estimated_bpm
+
+        # 2. State: Locked & Tracking (Measurement Received)
         if detected_beat and raw_peak_ibi_ms is not None:
             measured_bpm = 60000.0 / raw_peak_ibi_ms
-            
-            # Reject gross outliers before updating state
+
             if self.min_bpm <= measured_bpm <= self.max_bpm:
-                residual = measured_bpm - self.estimated_bpm
-                self.estimated_bpm += self.alpha * residual
+                # --- Predict ---
+                predicted_bpm = self.estimated_bpm + (self.trend_bpm_per_sec * dt)
+                
+                # --- Innovation / Residual ---
+                residual = measured_bpm - predicted_bpm
+
+                # --- Correct ---
+                self.estimated_bpm = predicted_bpm + (self.alpha * residual)
+                
+                # Velocity update scaled by delta time
+                self.trend_bpm_per_sec += (self.beta / dt) * residual
+
+                # Clamp velocity to prevent runaway trends from erratic intervals
+                if self.trend_bpm_per_sec > self.max_trend:
+                    self.trend_bpm_per_sec = self.max_trend
+                elif self.trend_bpm_per_sec < -self.max_trend:
+                    self.trend_bpm_per_sec = -self.max_trend
+
+                # Clamp final BPM estimate within hard physiological limits
+                if self.estimated_bpm > self.max_bpm:
+                    self.estimated_bpm = float(self.max_bpm)
+                elif self.estimated_bpm < self.min_bpm:
+                    self.estimated_bpm = float(self.min_bpm)
+
                 self.last_update_ms = current_time_ms
                 self.coasting = False
         else:
@@ -117,5 +146,7 @@ class HeartRateTracker:
             expected_ibi_ms = 60000.0 / self.estimated_bpm
             if elapsed_ms > (expected_ibi_ms * 1.5):
                 self.coasting = True
+                # Dampen velocity momentum during dropouts to prevent drift
+                self.trend_bpm_per_sec *= 0.95
 
         return self.estimated_bpm
