@@ -252,7 +252,7 @@ def upload_batch(
         batch_id=batch.batch_id,
     )
 
-STALE_LIVE_BPM_RM_TIME = 10 # Seconds
+STALE_LIVE_BPM_RM_TIME = 30  # Seconds
 # stores live bpm for each device
 live_bpm = {}
 

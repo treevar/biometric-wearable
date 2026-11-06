@@ -254,7 +254,7 @@ def test_old_live_bpm_is_not_returned():
 
     live_bpm["wearable-001"] = {
         "heart_rate_bpm": 72,
-        "recorded_at": datetime.now(timezone.utc) - timedelta(seconds=11),
+        "recorded_at": datetime.now(timezone.utc) - timedelta(seconds=31),
     }
 
     application = create_app(Settings(_env_file=None))

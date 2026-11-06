@@ -5,6 +5,7 @@ __pycache__/
 pytest-cache-files-*/
 *.egg-info/
 .env
+.env.local
 dist/
 build/
 micro/typings/

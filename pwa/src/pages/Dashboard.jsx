@@ -65,6 +65,7 @@ export default function Dashboard() {
   const [activities, setActivities] = useState(() => readStored('wristly-activities', []))
   const [storageError, setStorageError] = useState('')
   const [wearable, setWearable] = useState(null)
+  const [liveBpm, setLiveBpm] = useState(null)
   const [wearableError, setWearableError] = useState('')
   const [calendarEvents, setCalendarEvents] = useState([])
   const [calendarConnected, setCalendarConnected] = useState(false)
@@ -87,6 +88,46 @@ export default function Dashboard() {
       .catch(() => { if (!cancelled) setWearableError('Run the mock wearable to load current data.') })
     return () => { cancelled = true }
   }, [])
+useEffect(() => {
+  const deviceId = wearable?.device_id
+
+  if (!deviceId) return
+
+  let cancelled = false
+
+  async function loadLiveBpm() {
+    try {
+      const response = await fetch(
+        `${apiBaseUrl}/api/readings/live_bpm?device_id=${encodeURIComponent(deviceId)}`
+      )
+
+      if (cancelled) return
+
+      if (response.status === 204) {
+        setLiveBpm(null)
+        return
+      }
+
+      if (!response.ok) {
+        throw new Error('Live heart rate could not be loaded.')
+      }
+
+      const data = await response.json()
+      setLiveBpm(data)
+    } catch {
+      if (!cancelled) setLiveBpm(null)
+    }
+  }
+
+  loadLiveBpm()
+  const interval = setInterval(loadLiveBpm, 10000)
+
+  return () => {
+    cancelled = true
+    clearInterval(interval)
+  }
+}, [wearable?.device_id])
+
   useEffect(() => {
     let cancelled = false
     fetch(`${apiBaseUrl}/api/calendar/events`, { credentials: 'include' })
@@ -153,7 +194,7 @@ export default function Dashboard() {
         <section className="wearable-card panel" aria-live="polite">
           <h2>Latest wearable data</h2>
           <div className="wearable-values">
-            <div><strong>{wearable?.heart_rate_bpm ?? '—'}</strong><span>Heart rate (BPM)</span></div>
+            <div><strong>{liveBpm?.heart_rate_bpm ?? wearable?.heart_rate_bpm ?? '—'}</strong><span>Heart rate (BPM)</span></div>
             <div><strong>{wearable?.resting_heart_rate_bpm ?? '—'}</strong><span>Resting heart<br />rate (BPM)</span></div>
             <div><strong>{wearable?.steps != null ? Number(wearable.steps).toLocaleString() : '—'}</strong><span>Steps</span></div>
           </div>
