@@ -166,15 +166,7 @@ class SuperMax:
 
         self._seq += 1
         for buf in (self._last_beat_buffer, self._write_buffer, self._read_buffer):
-            buf.bpm = None
-            buf.instant_bpm = None
-            buf.beat = False
-            buf.raw_ibi_ms = None
-            buf.ir_raw = 0
-            buf.ir_filtered = 0.0
-            buf.ir_amp = DEF_IR_AMP
-            buf.coasting = False
-            buf.skin = False
+            buf.__init__()
         self._seq += 1
 
     def do_agc(self, ir_raw):
