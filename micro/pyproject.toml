@@ -8,6 +8,7 @@ requires-python = ">=3.11"
 dev = [
     "esptool>=5.4,<6",
     "mpremote>=1.29,<2",
+    "mpy-cross>=1.29,<2"
 ]
 
 [tool.pyright]

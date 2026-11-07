@@ -1,5 +1,5 @@
-DIR_PREFIX="./src"
-FILES=("/lib" "/main.py" "/boot.py")
+DIR_PREFIX="./dist"
+FILES=("/lib" "/main.mpy" "/boot.mpy")
 
 for f in ${FILES[@]}; do
     fullPath="${DIR_PREFIX}${f}"
