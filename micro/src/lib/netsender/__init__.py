@@ -72,6 +72,7 @@ class NetSender:
         self.port = int(netCfg.get("srv_port"))
         self._auth_token = netCfg.get("srv_auth_token")
         self._last_health_check_ticks = None
+        self._sock_open_at = 0
         self._disable_auth_global = False
         
         self._sock = None
@@ -95,12 +96,30 @@ class NetSender:
 
         gc.collect()
 
+    def _create_header(self, method, endpoint, content_type=None, content=None, auth=False):
+        headers = [
+            f"{method} {endpoint} HTTP/1.1",
+            f"Host: {self.host}",
+            "Connection: keep-alive",
+            f"Content-Length: {len(content) if content else 0}",
+        ]
+        if content_type:
+            headers.append(f"Content-Type: {content_type}")
+        if auth and not self._disable_auth_global:
+            if not self._auth_token:
+                raise ValueError("Device upload token is not configured")
+            headers.append(f"Authorization: Bearer {self._auth_token}")
+
+        headers.append("\r\n")
+        req_headers = "\r\n".join(headers).encode()
+        return req_headers
+
     def _connect(self):
         self._close_sock()
         gc.collect()
 
         raw_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        raw_sock.settimeout(10.0)
+        raw_sock.settimeout(5.0)
         raw_sock.setsockopt(socket.IPPROTO_TCP, 1, 1)  # TCP_NODELAY
         
         addr = socket.getaddrinfo(self.host, self.port)[0][-1]
@@ -116,97 +135,92 @@ class NetSender:
             self._sock = ctx.wrap_socket(raw_sock, server_hostname=self.host)
         else:
             self._sock = raw_sock
-    def _req_backend(self, method: str, endpoint: str, content_type: str | None = None, 
-                     data: bytes | str | None = None, auth: bool = False) -> NetResponse:
+        self._sock_open_at = time.ticks_ms()
+
+    def _req_backend(
+        self,
+        method: str,
+        endpoint: str,
+        content_type: str | None = None,
+        data: bytes | str | None = None,
+        auth: bool = False,
+    ) -> NetResponse:
         """
-        Maintains a persistent Keep-Alive connection. If the server drops an idle
-        connection, it catches the error, reconnects, and retries once.
+        Maintains persistent keep-alive connection.
+        Recovers from dropped idle connections with a single reconnect retry.
         """
-        # Ensure payload is bytes
+        # 1. Normalize payload to bytes
         if data is None:
             payload_bytes = b""
-        elif isinstance(data, str):
-            payload_bytes = data.encode()
         elif isinstance(data, (bytes, bytearray)):
             payload_bytes = data
+        elif isinstance(data, str):
+            payload_bytes = data.encode()
         else:
             payload_bytes = json.dumps(data).encode()
 
-        headers = [
-            f"{method} {endpoint} HTTP/1.1",
-            f"Host: {self.host}:{self.port}",
-            "Connection: keep-alive"
-        ]
-        
-        if content_type:
-            headers.append(f"Content-Type: {content_type}")
-        
-        headers.append(f"Content-Length: {len(payload_bytes)}")
+        # 2. Build HTTP/1.1 header block
+        req_headers = self._create_header(method, endpoint, content_type, payload_bytes)
 
-        if auth and not self._disable_auth_global:
-            if not self._auth_token:
-                raise ValueError("Device upload token is not configured")
-            headers.append(f"Authorization: Bearer {self._auth_token}")
-
-        headers.append("")  # Blank line before body
-        raw_header_bytes = "\r\n".join(headers).encode() + b"\r\n"
-
+        # 3. Request loop (Attempt 0 = existing socket, Attempt 1 = fresh reconnect)
         for attempt in range(2):
             try:
                 if self._sock is None:
                     self._connect()
+                if(isinstance(self._sock, socket.socket)):
+                    # Transmit headers and body
+                    self._sock.sendall(req_headers)
+                    if payload_bytes:
+                        self._sock.sendall(payload_bytes)
 
-                # Send headers and payload
-                self._sock.write(raw_header_bytes)
-                if payload_bytes:
-                    self._sock.write(payload_bytes)
+                    # Parse status line
+                    status_line = self._sock.readline()
+                    if not status_line:
+                        raise OSError("Remote server closed connection")
 
-                # Parse status line (e.g., HTTP/1.1 200 OK)
-                status_line = self._sock.readline()
-                if not status_line:
-                    raise OSError("Remote closed keep-alive socket")
+                    parts = status_line.decode().strip().split(" ", 2)
+                    if len(parts) < 2:
+                        raise OSError(f"Malformed HTTP response: {status_line}")
+                    status_code = int(parts[1])
 
-                status_line_str = status_line.decode()
-                parts = status_line_str.strip().split(" ", 2)
-                status_code = int(parts[1])
-
-                # Drain response headers
-                content_len = 0
-                is_chunked = False
-                while True:
-                    line = self._sock.readline()
-                    if line == b"\r\n" or not line:
-                        break
-                    line_str = line.decode().lower()
-                    if line_str.startswith("content-length:"):
-                        content_len = int(line_str.split(":", 1)[1].strip())
-                    elif line_str.startswith("transfer-encoding:") and "chunked" in line_str:
-                        is_chunked = True
-
-                # Drain response body to ensure socket buffer remains clean for next request
-                resp_text = ""
-                if is_chunked:
-                    # Minimal chunked body drainer
-                    chunks = []
+                    # Drain and parse headers
+                    content_len = 0
+                    is_chunked = False
                     while True:
-                        chunk_size_line = self._sock.readline().decode().strip()
-                        chunk_size = int(chunk_size_line, 16) if chunk_size_line else 0
-                        if chunk_size == 0:
-                            self._sock.readline()  # trailing \r\n
+                        line = self._sock.readline()
+                        if not line or line == b"\r\n":
                             break
-                        chunks.append(self._sock.read(chunk_size).decode())
-                        self._sock.readline()  # \r\n after chunk
-                    resp_text = "".join(chunks)
-                elif content_len > 0:
-                    resp_text = self._sock.read(content_len).decode()
+                        line_lower = line.decode().lower()
+                        if line_lower.startswith("content-length:"):
+                            content_len = int(line_lower.split(":", 1)[1].strip())
+                        elif "chunked" in line_lower and line_lower.startswith("transfer-encoding:"):
+                            is_chunked = True
 
-                return NetResponse(status_code, resp_text)
+                    # Drain response body to ensure socket stays aligned for next request
+                    resp_text = ""
+                    if is_chunked:
+                        chunks = []
+                        while True:
+                            size_line = self._sock.readline().decode().strip()
+                            chunk_size = int(size_line, 16) if size_line else 0
+                            if chunk_size == 0:
+                                self._sock.readline()  # Terminal \r\n
+                                break
+                            chunks.append(self._sock.recv(chunk_size).decode())
+                            self._sock.readline()  # Trailing \r\n after chunk data
+                        resp_text = "".join(chunks)
+                    elif content_len > 0:
+                        resp_text = self._sock.recv(content_len).decode()
+
+                    return NetResponse(status_code, resp_text)
 
             except Exception as e:
                 self._close_sock()
+                gc.collect()
                 if attempt == 1:
                     raise e
-
+        return NetResponse(-1, "Error Sending")
+    
     # Checks health if either last check failed or HEALTH_CHECK_PERIOD ms has passed since last check
     def _check_health_if_time(self):
         now = time.ticks_ms()
