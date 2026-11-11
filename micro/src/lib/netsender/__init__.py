@@ -97,11 +97,12 @@ class NetSender:
         gc.collect()
 
     def _create_header(self, method, endpoint, content_type=None, content=None, auth=False):
+        content_len = len(content) if content else 0
         headers = [
             f"{method} {endpoint} HTTP/1.1",
             f"Host: {self.host}",
             "Connection: keep-alive",
-            f"Content-Length: {len(content) if content else 0}",
+            f"Content-Length: {content_len}",
         ]
         if content_type:
             headers.append(f"Content-Type: {content_type}")
@@ -111,8 +112,7 @@ class NetSender:
             headers.append(f"Authorization: Bearer {self._auth_token}")
 
         headers.append("\r\n")
-        req_headers = "\r\n".join(headers).encode()
-        return req_headers
+        return "\r\n".join(headers).encode()
 
     def _connect(self):
         self._close_sock()
@@ -137,6 +137,16 @@ class NetSender:
             self._sock = raw_sock
         self._sock_open_at = time.ticks_ms()
 
+    def _recv_exact(self, num_bytes: int) -> bytes:
+        """Helper to ensure full content-length is drained over TLS."""
+        buf = bytearray()
+        while len(buf) < num_bytes:
+            chunk = self._sock.recv(num_bytes - len(buf))
+            if not chunk:
+                break
+            buf.extend(chunk)
+        return bytes(buf)
+
     def _req_backend(
         self,
         method: str,
@@ -145,10 +155,6 @@ class NetSender:
         data: bytes | str | None = None,
         auth: bool = False,
     ) -> NetResponse:
-        """
-        Maintains persistent keep-alive connection.
-        Recovers from dropped idle connections with a single reconnect retry.
-        """
         # 1. Normalize payload to bytes
         if data is None:
             payload_bytes = b""
@@ -159,15 +165,17 @@ class NetSender:
         else:
             payload_bytes = json.dumps(data).encode()
 
-        # 2. Build HTTP/1.1 header block
-        req_headers = self._create_header(method, endpoint, content_type, payload_bytes)
+        # 2. Build HTTP/1.1 header block (fixed: auth argument forwarded)
+        req_headers = self._create_header(method, endpoint, content_type, payload_bytes, auth=auth)
 
         # 3. Request loop (Attempt 0 = existing socket, Attempt 1 = fresh reconnect)
         for attempt in range(2):
             try:
                 if self._sock is None:
                     self._connect()
-                if(isinstance(self._sock, socket.socket)):
+
+                # Fixed: do not check isinstance(..., socket.socket) because SSLContext wraps it
+                if self._sock is not None:
                     # Transmit headers and body
                     self._sock.sendall(req_headers)
                     if payload_bytes:
@@ -193,7 +201,7 @@ class NetSender:
                         line_lower = line.decode().lower()
                         if line_lower.startswith("content-length:"):
                             content_len = int(line_lower.split(":", 1)[1].strip())
-                        elif "chunked" in line_lower and line_lower.startswith("transfer-encoding:"):
+                        elif line_lower.startswith("transfer-encoding:") and "chunked" in line_lower:
                             is_chunked = True
 
                     # Drain response body to ensure socket stays aligned for next request
@@ -206,11 +214,12 @@ class NetSender:
                             if chunk_size == 0:
                                 self._sock.readline()  # Terminal \r\n
                                 break
-                            chunks.append(self._sock.recv(chunk_size).decode())
-                            self._sock.readline()  # Trailing \r\n after chunk data
+                            chunk_data = self._recv_exact(chunk_size)
+                            chunks.append(chunk_data.decode())
+                            self._sock.readline()  # Trailing \r\n after chunk
                         resp_text = "".join(chunks)
                     elif content_len > 0:
-                        resp_text = self._sock.recv(content_len).decode()
+                        resp_text = self._recv_exact(content_len).decode()
 
                     return NetResponse(status_code, resp_text)
 
@@ -219,6 +228,7 @@ class NetSender:
                 gc.collect()
                 if attempt == 1:
                     raise e
+
         return NetResponse(-1, "Error Sending")
     
     # Checks health if either last check failed or HEALTH_CHECK_PERIOD ms has passed since last check
