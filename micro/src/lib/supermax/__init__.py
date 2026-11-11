@@ -1,15 +1,15 @@
 import micropython
-from machine import I2C, Pin
 import time
+from machine import I2C, Pin
 import max30102
 from bandpass import CascadedPPGFilter
-from peakdetector import PPGPeakDetector, HeartRateTracker
+from peakdetector import HeartRateTracker, PPGPeakDetector
 
 micropython.alloc_emergency_exception_buf(128)
 
 DEF_LED_AMP = 20  # [0-255]
 LED_IR = 0
-LED_RED = 1
+
 
 class MaxReading:
     __slots__ = (
@@ -17,16 +17,9 @@ class MaxReading:
         "instant_bpm",
         "beat",
         "raw_ibi_ms",
-        "rr",
-        "instant_rr",
-        "breath",
-        "raw_ibi_breath_ms",
         "ir_raw",
-        "red_raw",
         "ir_filtered",
-        "rr_filtered",
         "ir_amp",
-        "red_amp",
         "coasting",
         "skin",
     )
@@ -37,16 +30,9 @@ class MaxReading:
         instant_bpm=None,
         beat=False,
         raw_ibi_ms=None,
-        rr=None,
-        instant_rr=None,
-        breath=False,
-        raw_ibi_breath_ms=None,
         ir_raw=0,
-        red_raw=0,
         ir_filtered=0.0,
-        rr_filtered=0.0,
         ir_amp=DEF_LED_AMP,
-        red_amp=DEF_LED_AMP,
         coasting=False,
         skin=False,
     ):
@@ -54,16 +40,9 @@ class MaxReading:
         self.instant_bpm = instant_bpm
         self.beat = beat
         self.raw_ibi_ms = raw_ibi_ms
-        self.rr = rr
-        self.instant_rr = instant_rr
-        self.breath = breath
-        self.raw_ibi_breath_ms = raw_ibi_breath_ms
         self.ir_raw = ir_raw
-        self.red_raw = red_raw
         self.ir_filtered = ir_filtered
-        self.rr_filtered = rr_filtered
         self.ir_amp = ir_amp
-        self.red_amp = red_amp
         self.coasting = coasting
         self.skin = skin
 
@@ -73,6 +52,7 @@ class MaxReading:
 
 
 class SuperMax:
+
     def __init__(self, sda_pin, scl_pin, int_pin):
         self.i2c = I2C(0, scl=Pin(scl_pin), sda=Pin(sda_pin), freq=400_000)
         devices = self.i2c.scan()
@@ -93,20 +73,23 @@ class SuperMax:
         self._seq = 0
         self._is_processing = False
         self._consecutive_rejected_beats = 0
-        self._consecutive_rejected_breaths = 0
 
-    def setup(self, sample_rate=400, sample_avg=8,
-              min_bpm=40, max_bpm=200,
-              skin_thresh=30000,
-              tracker_alpha=0.3, tracker_beta=0.02,
-              target_raw_low=80000, target_raw_high=100000,
-              auto_recal_ms=10000,
-              auto_recal_rr_ms=30000,
-              fifo_samples=16,
-              max_bpm_jump=30.0,
-              max_rr_jump=8.0,
-              max_consecutive_rejects=3,
-              min_breaths=6, max_breaths=30):
+    def setup(
+        self,
+        sample_rate=400,
+        sample_avg=8,
+        min_bpm=40,
+        max_bpm=200,
+        skin_thresh=30000,
+        tracker_alpha=0.3,
+        tracker_beta=0.02,
+        target_raw_low=80000,
+        target_raw_high=100000,
+        auto_recal_ms=10000,
+        fifo_samples=16,
+        max_bpm_jump=30.0,
+        max_consecutive_rejects=3,
+    ):
 
         # --- 1. Reset and Idle ---
         self.sensor.soft_reset()
@@ -120,26 +103,27 @@ class SuperMax:
         self.sensor.enable_fifo_rollover()
 
         # Watermark register: 0x0F means trigger when 17 samples remain empty (15 full)
-        self.sensor.i2c_set_register(max30102.MAX30105_FIFO_CONFIG, 
-                                     (0x03 << 5) | (0x01 << 4) | 0x0F)
+        self.sensor.i2c_set_register(
+            max30102.MAX30105_FIFO_CONFIG, (0x03 << 5) | (0x01 << 4) | 0x0F
+        )
 
         self.sensor.set_pulse_width(215)
         self.sensor.set_sample_rate(sample_rate)
 
         # --- 3. Mode: Native SpO2 (Dual Red + IR) ---
-        # 0x02 = HeartRate (IR only), 0x03 = SpO2 (Red + IR)
         self.sensor.set_bitmask(
             max30102.MAX30105_MODE_CONFIG,
             max30102.MAX30105_MODE_MASK,
-            max30102.MAX30105_MODE_RED_IR_ONLY
+            max30102.MAX30105_MODE_RED_IR_ONLY,
         )
 
-        # Drive currents for both channels (DEF_LED_AMP = 20)
         self._set_led_amp(LED_IR, DEF_LED_AMP)
-        self._set_led_amp(LED_RED, DEF_LED_AMP)
+        self.sensor.set_pulse_amplitude_red(0)
 
         # --- 4. Interrupts & Clear Status ---
-        self.sensor.i2c_set_register(max30102.MAX30105_INT_ENABLE_1, 0x80)  # A_FULL_EN
+        self.sensor.i2c_set_register(
+            max30102.MAX30105_INT_ENABLE_1, 0x80
+        )  # A_FULL_EN
         self.sensor.i2c_set_register(max30102.MAX30105_INT_ENABLE_2, 0x00)
 
         self.sensor.clear_fifo()
@@ -165,48 +149,24 @@ class SuperMax:
             recent_buffer_size=5,
         )
         self.bpm_tracker = HeartRateTracker(
-            alpha=tracker_alpha, beta=tracker_beta,
-            min_bpm=min_bpm, max_bpm=max_bpm, max_trend=5.0
-        )
-
-        # Red -> Respiration (RR)
-        # dc_tau_seconds=20.0 prevents baseline removal from erasing the 0.1-0.3 Hz breath wave
-        self.rr_filter = CascadedPPGFilter(
-            self.sample_freq, min_breaths, max_breaths, dc_tau_seconds=20.0
-        )
-        # Cardiac detector maintains full fast-response default
-
-        # Respiration detector gets the breath-specific envelope tracking
-        self.rr_peak_detector = PPGPeakDetector(
-            sampling_rate_hz=self.sample_freq,
-            min_bpm=min_breaths,
-            max_bpm=max_breaths,
-            decay_time_constant_sec=2.5,
-            threshold_fraction=0.30,
-            min_threshold_floor=2.0,
-            max_threshold_ceiling=250.0,
-            recent_buffer_size=3,
-        )
-        self.rr_tracker = HeartRateTracker(
-            alpha=0.2, beta=0.01,
-            min_bpm=min_breaths, max_bpm=max_breaths, max_trend=0.5
+            alpha=tracker_alpha,
+            beta=tracker_beta,
+            min_bpm=min_bpm,
+            max_bpm=max_bpm,
+            max_trend=5.0,
         )
 
         self.target_raw_low = target_raw_low
         self.target_raw_high = target_raw_high
         self.skin_threshold = skin_thresh
         self.auto_recal_ms = auto_recal_ms
-        self.auto_recal_rr_ms = auto_recal_rr_ms
         self.max_bpm_jump = max_bpm_jump
-        self.max_rr_jump = max_rr_jump
         self.max_consecutive_rejects = max_consecutive_rejects
 
         self.skin_present = False
         self.sample_count = 0
         self.last_beat_clock = time.ticks_ms()
-        self.last_breath_clock = time.ticks_ms()
         self.warmup_beats_remaining = 2
-        self.warmup_breaths_remaining = 1
 
         self.sensor.wakeup()
         self._set_irq_handler()
@@ -220,12 +180,9 @@ class SuperMax:
         self.int_pin.irq(handler=None)
 
     def _set_led_amp(self, led, amp):
-        if(led == LED_IR):
+        if led == LED_IR:
             self.led_amp_ir = amp
             self.sensor.set_pulse_amplitude_ir(amp)
-        elif(led == LED_RED):
-            self.led_amp_red = amp
-            self.sensor.set_pulse_amplitude_red(amp)
 
     def reset(self):
         self.ppg_filter.reset()
@@ -235,26 +192,22 @@ class SuperMax:
         self.warmup_beats_remaining = 2
         self._consecutive_rejected_beats = 0
 
-        self.rr_filter.reset()
-        self.rr_peak_detector.reset()
-        self.rr_tracker.reset()
-        self.last_breath_clock = time.ticks_ms()
-        self.warmup_breaths_remaining = 1
-        self._consecutive_rejected_breaths = 0
-
         self.skin_present = False
         self.sample_count = 0
-        self._set_led_amp(LED_RED, DEF_LED_AMP)
         self._set_led_amp(LED_IR, DEF_LED_AMP)
 
         self._seq += 1
-        for buf in (self._last_beat_buffer, self._write_buffer, self._read_buffer):
+        for buf in (
+            self._last_beat_buffer,
+            self._write_buffer,
+            self._read_buffer,
+        ):
             buf.__init__()
         self._seq += 1
 
     def do_agc(self, led, raw):
         error = 0
-        led_amp = self.led_amp_ir if led == LED_IR else self.led_amp_red
+        led_amp = self.led_amp_ir
         if raw < self.skin_threshold:
             if led_amp != DEF_LED_AMP:
                 self._set_led_amp(led, DEF_LED_AMP)
@@ -280,14 +233,6 @@ class SuperMax:
                 self.last_beat_clock = cur_time
                 self.warmup_beats_remaining = 2
                 self._consecutive_rejected_beats = 0
-
-                self.rr_filter.reset()
-                self.rr_peak_detector.reset()
-                self.rr_tracker.reset()
-                self.last_breath_clock = cur_time
-                self.warmup_breaths_remaining = 1
-                self._consecutive_rejected_breaths = 0
-
                 self.skin_present = True
         return self.skin_present
 
@@ -298,7 +243,10 @@ class SuperMax:
             delta_bpm = abs(candidate_bpm - self.bpm_tracker.estimated_bpm)
             if delta_bpm > self.max_bpm_jump:
                 self._consecutive_rejected_beats += 1
-                if self._consecutive_rejected_beats < self.max_consecutive_rejects:
+                if (
+                    self._consecutive_rejected_beats
+                    < self.max_consecutive_rejects
+                ):
                     accept_beat = False
                 else:
                     self._consecutive_rejected_beats = 0
@@ -317,40 +265,13 @@ class SuperMax:
                 return None
             if self.peak_detector.recent_ibis_ms:
                 candidate_ibi = self.peak_detector.recent_ibis_ms[-1]
-                if self.peak_detector.min_ibi_ms <= candidate_ibi <= self.peak_detector.max_ibi_ms:
+                if (
+                    self.peak_detector.min_ibi_ms
+                    <= candidate_ibi
+                    <= self.peak_detector.max_ibi_ms
+                ):
                     if self.check_delta_change(candidate_ibi, current_time):
                         return candidate_ibi
-        return None
-
-    def check_rr_delta_change(self, candidate_breath_ibi, current_time):
-        accept_breath = True
-        if self.rr_tracker.estimated_bpm is not None:
-            candidate_rr = 60000.0 / candidate_breath_ibi
-            delta_rr = abs(candidate_rr - self.rr_tracker.estimated_bpm)
-            if delta_rr > self.max_rr_jump:
-                self._consecutive_rejected_breaths += 1
-                if self._consecutive_rejected_breaths < self.max_consecutive_rejects:
-                    accept_breath = False
-                else:
-                    self._consecutive_rejected_breaths = 0
-            else:
-                self._consecutive_rejected_breaths = 0
-        if accept_breath:
-            self.rr_tracker.update(True, current_time, candidate_breath_ibi)
-        return accept_breath
-
-    def check_good_breath_and_get_ibi(self, rr_filtered, current_time):
-        is_breath = self.rr_peak_detector.process(rr_filtered)
-        if is_breath:
-            self.last_breath_clock = current_time
-            if self.warmup_breaths_remaining > 0:
-                self.warmup_breaths_remaining -= 1
-                return None
-            if self.rr_peak_detector.recent_ibis_ms:
-                candidate_breath_ibi = self.rr_peak_detector.recent_ibis_ms[-1]
-                if (self.rr_peak_detector.min_ibi_ms <= candidate_breath_ibi <= self.rr_peak_detector.max_ibi_ms):
-                    if self.check_rr_delta_change(candidate_breath_ibi, current_time):
-                        return candidate_breath_ibi
         return None
 
     def do_watchdog(self, cur_time):
@@ -360,12 +281,6 @@ class SuperMax:
             self._consecutive_rejected_beats = 0
             self.last_beat_clock = cur_time
 
-        if time.ticks_diff(cur_time, self.last_breath_clock) > self.auto_recal_rr_ms:
-            self.rr_peak_detector.reset()
-            self.warmup_breaths_remaining = 1
-            self._consecutive_rejected_breaths = 0
-            self.last_breath_clock = cur_time
-
     def _on_gpio_irq(self, pin):
         if not self._is_processing:
             try:
@@ -374,11 +289,10 @@ class SuperMax:
                 pass
 
     def _get_dual_sample(self, raw_data, i):
-        # In Multi-LED (Slot 1: Red, Slot 2: IR), each frame is 6 bytes
+        # Multi-LED frame: Red [0:3], IR [3:6]
         base = i * 6
-        red = self.sensor.fifo_bytes_to_int(raw_data[base: base + 3])
-        ir = self.sensor.fifo_bytes_to_int(raw_data[base + 3: base + 6])
-        return red, ir
+        ir = self.sensor.fifo_bytes_to_int(raw_data[base + 3 : base + 6])
+        return ir
 
     def _process_fifo(self, _):
         self._is_processing = True
@@ -386,7 +300,9 @@ class SuperMax:
             # 1. Snapshot FIFO pointers and overflow status
             wr = ord(self.sensor.get_write_pointer()) & 0x1F
             rd = ord(self.sensor.get_read_pointer()) & 0x1F
-            ovf = ord(self.sensor.i2c_read_register(max30102.MAX30105_FIFO_OVERFLOW))
+            ovf = ord(
+                self.sensor.i2c_read_register(max30102.MAX30105_FIFO_OVERFLOW)
+            )
 
             available_samples = (wr - rd) if wr >= rd else ((wr + 32) - rd)
             if available_samples == 0 and ovf > 0:
@@ -395,7 +311,6 @@ class SuperMax:
             if available_samples == 0:
                 return
 
-            # SpO2 mode: 6 bytes per sample (Red [0:3], IR [3:6])
             raw_bytes = self.sensor.i2c_read_register(
                 max30102.MAX30105_FIFO_DATA, available_samples * 6
             )
@@ -408,55 +323,44 @@ class SuperMax:
 
             drain_finish_time = time.ticks_ms()
             batch_start_time = time.ticks_add(
-                drain_finish_time, -((drained_samples - 1) * self.sample_period_ms)
+                drain_finish_time,
+                -((drained_samples - 1) * self.sample_period_ms),
             )
 
             current_time = batch_start_time
             ir_raw = 0
-            red_raw = 0
             ir_filtered = 0.0
-            rr_filtered = 0.0
             skin_ok = False
 
-            # Sticky event latches for this entire FIFO burst
             batch_has_beat = False
-            batch_has_breath = False
             latest_ibi = None
-            latest_breath_ibi = None
 
             # 2. Iterate through each sample frame
             for i in range(drained_samples):
-                red_raw, ir_raw = self._get_dual_sample(raw_bytes, i)
-                current_time = time.ticks_add(batch_start_time, i * self.sample_period_ms)
+                ir_raw = self._get_dual_sample(raw_bytes, i)
+                current_time = time.ticks_add(
+                    batch_start_time, i * self.sample_period_ms
+                )
                 self.sample_count += 1
 
                 skin_ok = self.check_skin_present(ir_raw, current_time)
                 ir_filtered = 0.0
-                rr_filtered = 0.0
 
                 if skin_ok:
                     # IR -> Cardiac Pulse
                     ir_filtered = self.ppg_filter.process(-ir_raw)
-                    raw_ibi = self.check_good_beat_and_get_ibi(ir_filtered, current_time)
+                    raw_ibi = self.check_good_beat_and_get_ibi(
+                        ir_filtered, current_time
+                    )
                     if raw_ibi is not None:
                         batch_has_beat = True
                         latest_ibi = raw_ibi
 
-                    # Red -> Thoracic Pressure / Respiration Modulation
-                    rr_filtered = self.rr_filter.process(-red_raw)
-                    raw_breath_ibi = self.check_good_breath_and_get_ibi(rr_filtered, current_time)
-                    if raw_breath_ibi is not None:
-                        batch_has_breath = True
-                        latest_breath_ibi = raw_breath_ibi
-
             # 3. Latch latest batch metrics and events into staging buffer
             buf = self._last_beat_buffer
             buf.ir_raw = ir_raw
-            buf.red_raw = red_raw
             buf.ir_filtered = ir_filtered
-            buf.rr_filtered = rr_filtered
             buf.ir_amp = self.led_amp_ir
-            buf.red_amp = self.led_amp_red
             buf.skin = skin_ok
 
             # Latch beat state
@@ -470,20 +374,8 @@ class SuperMax:
                 else None
             )
 
-            # Latch breath state
-            buf.breath = batch_has_breath
-            if latest_breath_ibi is not None:
-                buf.instant_rr = round(60000.0 / latest_breath_ibi, 1)
-                buf.raw_ibi_breath_ms = round(latest_breath_ibi, 1)
-            buf.rr = (
-                round(self.rr_tracker.estimated_bpm, 1)
-                if self.rr_tracker.estimated_bpm is not None
-                else None
-            )
-
             # Housekeeping
             self.do_agc(LED_IR, ir_raw)
-            self.do_agc(LED_RED, red_raw)
             self.do_watchdog(current_time)
 
             # 4. Atomic seqlock transfer to reader buffer
