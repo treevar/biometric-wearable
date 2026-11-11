@@ -206,7 +206,8 @@ def test_upload_requires_database_configuration():
     assert response.json() == {"detail": "Database connection is not configured"}
 
 
-def test_live_bpm_can_be_received_and_read():
+@patch("app.routes.readings._save_live_bpm")
+def test_live_bpm_can_be_received_and_read(save_live_bpm):
     live_bpm.clear()
     application = create_app(Settings(_env_file=None))
 
@@ -230,10 +231,51 @@ def test_live_bpm_can_be_received_and_read():
             )
 
     assert upload_response.status_code == 202
+    save_live_bpm.assert_called_once()
     assert get_response.status_code == 200
     assert get_response.json()["heart_rate_bpm"] == 72
 
     live_bpm.clear()
+
+
+@patch("app.routes.readings._load_heart_rate_history")
+def test_heart_rate_history_is_returned(load_history):
+    load_history.return_value = {
+        "device_id": "wearable-001",
+        "readings": [
+            {
+                "heart_rate_bpm": 72,
+                "recorded_at": "2026-11-11T18:30:00Z",
+            },
+            {
+                "heart_rate_bpm": 75,
+                "recorded_at": "2026-11-11T18:31:00Z",
+            },
+        ],
+    }
+    application = create_app(Settings(_env_file=None))
+
+    with TestClient(application) as client:
+        response = client.get(
+            "/api/readings/heart_rate/history",
+            params={"device_id": "wearable-001", "hours": 24},
+        )
+
+    assert response.status_code == 200
+    assert [item["heart_rate_bpm"] for item in response.json()["readings"]] == [72, 75]
+    load_history.assert_called_once()
+
+
+def test_heart_rate_history_rejects_excessive_range():
+    application = create_app(Settings(_env_file=None))
+
+    with TestClient(application) as client:
+        response = client.get(
+            "/api/readings/heart_rate/history",
+            params={"device_id": "wearable-001", "hours": 169},
+        )
+
+    assert response.status_code == 422
 
 
 def test_live_bpm_returns_no_content_when_device_has_not_sent_data():

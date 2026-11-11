@@ -160,14 +160,18 @@ class NetSender:
             payload_bytes = json.dumps(data).encode()
 
         # 2. Build HTTP/1.1 header block
-        req_headers = self._create_header(method, endpoint, content_type, payload_bytes)
+        req_headers = self._create_header(
+            method, endpoint, content_type, payload_bytes, auth=auth
+        )
 
         # 3. Request loop (Attempt 0 = existing socket, Attempt 1 = fresh reconnect)
         for attempt in range(2):
             try:
                 if self._sock is None:
                     self._connect()
-                if(isinstance(self._sock, socket.socket)):
+                # MicroPython's TLS wrapper exposes the stream methods below,
+                # but it is an SSLSocket, not an instance of socket.socket.
+                if self._sock is not None:
                     # Transmit headers and body
                     self._sock.sendall(req_headers)
                     if payload_bytes:

@@ -5,8 +5,8 @@ import secrets
 from datetime import datetime, timedelta, timezone
 from typing import Annotated
 
-from fastapi import APIRouter, Header, HTTPException, Request, status, Response
-from pydantic import BaseModel
+from fastapi import APIRouter, Header, HTTPException, Query, Request, status, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import text
 
 from app.schemas.measurement_batch import MeasurementBatchV1
@@ -35,12 +35,17 @@ class LatestReadingResponse(BaseModel):
 
 class LiveBPMUpload(BaseModel):
     device_id: str
-    heart_rate_bpm: int
+    heart_rate_bpm: int = Field(ge=20, le=250)
     recorded_at: datetime
 
 class LiveBPMResponse(BaseModel):
     heart_rate_bpm: int
     recorded_at: datetime
+
+
+class HeartRateHistoryResponse(BaseModel):
+    device_id: str
+    readings: list[LiveBPMResponse]
 
 def _reading_timestamp(recorded_at: datetime, offset_ms: int) -> datetime:
     """Return a timezone-free UTC timestamp for the current database columns."""
@@ -226,6 +231,68 @@ def _load_latest_reading(databases) -> LatestReadingResponse:
     )
 
 
+def _save_live_bpm(databases, data: LiveBPMUpload) -> None:
+    """Persist one authenticated live reading for later trend queries."""
+    if databases is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database connection is not configured",
+        )
+
+    recorded_at = data.recorded_at.astimezone(timezone.utc).replace(tzinfo=None)
+    with databases.user_data.begin() as connection:
+        saved = connection.execute(
+            text(
+                'INSERT INTO "LiveHeartReading" '
+                '(device_id, timestamp, heart_rate_bpm) '
+                'SELECT device_id, :timestamp, :heart_rate_bpm FROM "Device" '
+                'WHERE device_name = :device_name '
+                'ORDER BY device_id LIMIT 1 RETURNING live_heart_reading_id'
+            ),
+            {
+                "device_name": data.device_id,
+                "timestamp": recorded_at,
+                "heart_rate_bpm": data.heart_rate_bpm,
+            },
+        ).scalar_one_or_none()
+        if saved is None:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail=f"Device '{data.device_id}' is not registered",
+            )
+
+
+def _load_heart_rate_history(databases, device_id: str, hours: int):
+    if databases is None:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Database connection is not configured",
+        )
+
+    since = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
+    with databases.user_data.connect() as connection:
+        rows = connection.execute(
+            text(
+                'SELECT r.heart_rate_bpm, r.timestamp FROM "LiveHeartReading" r '
+                'JOIN "Device" d ON d.device_id = r.device_id '
+                'WHERE d.device_name = :device_name AND r.timestamp >= :since '
+                'ORDER BY r.timestamp ASC, r.live_heart_reading_id ASC LIMIT 2000'
+            ),
+            {"device_name": device_id, "since": since},
+        ).mappings().all()
+
+    return HeartRateHistoryResponse(
+        device_id=device_id,
+        readings=[
+            LiveBPMResponse(
+                heart_rate_bpm=row["heart_rate_bpm"],
+                recorded_at=row["timestamp"].replace(tzinfo=timezone.utc),
+            )
+            for row in rows
+        ],
+    )
+
+
 @router.get("/latest", response_model=LatestReadingResponse)
 def latest_reading(request: Request) -> LatestReadingResponse:
     return _load_latest_reading(request.app.state.databases)
@@ -266,8 +333,18 @@ def recv_live_bpm(request: Request, data: LiveBPMUpload, authorization: Annotate
             data.device_id,
             authorization,
     )
+    _save_live_bpm(request.app.state.databases, data)
     live_bpm[data.device_id] = { 'heart_rate_bpm': data.heart_rate_bpm, 'recorded_at' : data.recorded_at }
     return Response(status_code=status.HTTP_202_ACCEPTED)
+
+
+@router.get("/heart_rate/history", response_model=HeartRateHistoryResponse)
+def get_heart_rate_history(
+    request: Request,
+    device_id: str,
+    hours: Annotated[int, Query(ge=1, le=168)] = 24,
+) -> HeartRateHistoryResponse:
+    return _load_heart_rate_history(request.app.state.databases, device_id, hours)
 
 @router.get(
     "/live_bpm",

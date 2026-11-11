@@ -3,6 +3,7 @@ import './Dashboard.css'
 
 const asset = name => `/design/${name}.svg`
 const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'https://biowear-api-ehdvaddmdgd3bxa8.canadacentral-01.azurewebsites.net'
+const liveDeviceOverride = import.meta.env.DEV ? import.meta.env.VITE_LIVE_DEVICE_ID?.trim() : ''
 const days = ['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed']
 const sleep = [78, 82, 76, 88, 85, 80, 84]
 const fatigue = [50, 35, 40, 32, 25, 25, 32]
@@ -56,6 +57,42 @@ function WeeklyChart({ metric, setMetric }) {
   </section>
 }
 
+function HeartRateChart({ readings, loading, error }) {
+  const samples = readings.length > 120
+    ? readings.filter((_, index) => index % Math.ceil(readings.length / 120) === 0 || index === readings.length - 1)
+    : readings
+  const values = samples.map(reading => reading.heart_rate_bpm)
+  const minimum = values.length ? Math.min(...values) : null
+  const maximum = values.length ? Math.max(...values) : null
+  const average = values.length ? Math.round(values.reduce((sum, value) => sum + value, 0) / values.length) : null
+  const yMin = minimum == null ? 50 : Math.max(20, minimum - 10)
+  const yMax = maximum == null ? 120 : Math.min(250, maximum + 10)
+  const range = Math.max(1, yMax - yMin)
+  const points = samples.map((reading, index) => {
+    const x = samples.length === 1 ? 50 : (index / (samples.length - 1)) * 100
+    const y = 94 - ((reading.heart_rate_bpm - yMin) / range) * 80
+    return `${x},${y}`
+  }).join(' ')
+  const firstTime = samples[0] ? new Date(samples[0].recorded_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''
+  const lastTime = samples.at(-1) ? new Date(samples.at(-1).recorded_at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : ''
+
+  return <section className="heart-trend-card panel" aria-labelledby="heart-trend-title">
+    <div className="heart-trend-heading"><div><h2 id="heart-trend-title">Heart rate</h2><p>Last 24 hours</p></div>
+      <div className="heart-summary" aria-label={average == null ? 'No heart-rate summary' : `Average ${average}, range ${minimum} to ${maximum} beats per minute`}>
+        <strong>{average ?? '—'}</strong><span>avg BPM</span>
+      </div>
+    </div>
+    {samples.length ? <>
+      <div className="heart-chart" role="img" aria-label={`Heart rate from ${minimum} to ${maximum} BPM across ${readings.length} readings`}>
+        <span className="heart-axis heart-axis-high">{yMax}</span><span className="heart-axis heart-axis-low">{yMin}</span>
+        <svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><line x1="0" y1="14" x2="100" y2="14" /><line x1="0" y1="54" x2="100" y2="54" /><line x1="0" y1="94" x2="100" y2="94" /><polyline points={points} /></svg>
+      </div>
+      <div className="heart-chart-times"><span>{firstTime}</span><span>{lastTime}</span></div>
+      <p className="heart-reading-count">{readings.length} saved reading{readings.length === 1 ? '' : 's'} · Range {minimum}–{maximum} BPM</p>
+    </> : <p className="heart-chart-empty">{loading ? 'Loading heart-rate history…' : error || 'Run a sensor test to start your heart-rate graph.'}</p>}
+  </section>
+}
+
 export default function Dashboard() {
   const [selectedDate, setSelectedDate] = useState(() => new Date())
   const [metric, setMetric] = useState('Sleep')
@@ -66,6 +103,9 @@ export default function Dashboard() {
   const [storageError, setStorageError] = useState('')
   const [wearable, setWearable] = useState(null)
   const [liveBpm, setLiveBpm] = useState(null)
+  const [heartRateHistory, setHeartRateHistory] = useState([])
+  const [heartRateHistoryError, setHeartRateHistoryError] = useState('')
+  const [heartRateHistoryLoading, setHeartRateHistoryLoading] = useState(true)
   const [wearableError, setWearableError] = useState('')
   const [calendarEvents, setCalendarEvents] = useState([])
   const [calendarConnected, setCalendarConnected] = useState(false)
@@ -89,7 +129,7 @@ export default function Dashboard() {
     return () => { cancelled = true }
   }, [])
 useEffect(() => {
-  const deviceId = wearable?.device_id
+  const deviceId = liveDeviceOverride || wearable?.device_id
 
   if (!deviceId) return
 
@@ -127,6 +167,37 @@ useEffect(() => {
     clearInterval(interval)
   }
 }, [wearable?.device_id])
+
+  useEffect(() => {
+    const deviceId = liveDeviceOverride || wearable?.device_id
+    if (!deviceId) {
+      setHeartRateHistoryLoading(false)
+      return
+    }
+
+    let cancelled = false
+    async function loadHeartRateHistory() {
+      try {
+        const response = await fetch(`${apiBaseUrl}/api/readings/heart_rate/history?device_id=${encodeURIComponent(deviceId)}&hours=24`)
+        if (!response.ok) throw new Error()
+        const data = await response.json()
+        if (!cancelled) {
+          setHeartRateHistory(data.readings || [])
+          setHeartRateHistoryError('')
+          setHeartRateHistoryLoading(false)
+        }
+      } catch {
+        if (!cancelled) {
+          setHeartRateHistoryError('Heart-rate history could not be loaded.')
+          setHeartRateHistoryLoading(false)
+        }
+      }
+    }
+
+    loadHeartRateHistory()
+    const interval = setInterval(loadHeartRateHistory, 10000)
+    return () => { cancelled = true; clearInterval(interval) }
+  }, [wearable?.device_id])
 
   useEffect(() => {
     let cancelled = false
@@ -194,7 +265,7 @@ useEffect(() => {
         <section className="wearable-card panel" aria-live="polite">
           <h2>Latest wearable data</h2>
           <div className="wearable-values">
-            <div><strong>{liveBpm?.heart_rate_bpm ?? wearable?.heart_rate_bpm ?? '—'}</strong><span>Heart rate (BPM)</span></div>
+            <div><strong>{liveBpm?.heart_rate_bpm ?? (liveDeviceOverride ? null : wearable?.heart_rate_bpm) ?? '—'}</strong><span>{liveBpm ? 'Live heart rate (BPM)' : 'Heart rate (BPM)'}</span></div>
             <div><strong>{wearable?.resting_heart_rate_bpm ?? '—'}</strong><span>Resting heart<br />rate (BPM)</span></div>
             <div><strong>{wearable?.steps != null ? Number(wearable.steps).toLocaleString() : '—'}</strong><span>Steps</span></div>
           </div>
@@ -210,7 +281,7 @@ useEffect(() => {
           <p className="sample-note">Estimated load · Based on activity type</p>
           {!viewingToday && <p className="sample-note">Showing loaded calendar events. Earlier events may be unavailable.</p>}
         </section>
-        </> : <div className="trends-page"><h1>Trends</h1><WeeklyChart metric={metric} setMetric={setMetric} /><p className="local-note">Example score history. Sleep and fatigue scoring are not connected yet.</p></div>}
+        </> : <div className="trends-page"><h1>Trends</h1><HeartRateChart readings={heartRateHistory} loading={heartRateHistoryLoading} error={heartRateHistoryError} /><WeeklyChart metric={metric} setMetric={setMetric} /><p className="local-note">Heart rate uses saved sensor readings. Sleep and fatigue scores are examples until their algorithms are connected.</p></div>}
       </main>
     </div>
     <button className="add-activity" ref={addButton} aria-label="Add activity manually" onClick={() => { setStorageError(''); setModal('Activity') }}><img src={asset('imgFrame8')} alt="" /></button>

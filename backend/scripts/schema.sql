@@ -70,6 +70,18 @@ CREATE TABLE "HeartReading" (
     FOREIGN KEY (batch_id) REFERENCES "UploadBatch"(batch_id)
 );
 
+-- Live readings are stored separately from retry-safe uploaded batches.
+CREATE TABLE "LiveHeartReading" (
+    live_heart_reading_id BIGSERIAL PRIMARY KEY,
+    device_id INT NOT NULL,
+    timestamp TIMESTAMP NOT NULL,
+    heart_rate_bpm INT NOT NULL CHECK (heart_rate_bpm BETWEEN 20 AND 250),
+    FOREIGN KEY (device_id) REFERENCES "Device"(device_id)
+);
+
+CREATE INDEX "ix_live_heart_reading_device_timestamp"
+ON "LiveHeartReading" (device_id, timestamp DESC);
+
 -- 8. MovementSummary Table
 CREATE TABLE "MovementSummary" (
     movement_summary_id SERIAL PRIMARY KEY,
