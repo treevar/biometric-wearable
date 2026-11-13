@@ -365,8 +365,8 @@ class MPU6050(object):
     def disable_cycle(self):
         self.bitmask_write(_PWR_MGMT_1_REG, _PWR_MGMT_1_CYCLE_MASK, 0)
 
-    def enable_accel_only_mode(self, value = 3):
-        self.set_wake_control(9)
+    def enable_accel_only_mode(self, value = 9):
+        self.set_wake_control(value)
         self.bitmask_write(_PWR_MGMT_1_REG, _PWR_MGMT_1_LP_ACCEL_ONLY_CFG_MASK, _PWR_MGMT_1_LP_ACCEL_ONLY_CFG)
         self.bitmask_write(_PWR_MGMT_2_REG, _PWR_MGMT_2_LP_ACCEL_ONLY_CFG_MASK, _PWR_MGMT_2_LP_ACCEL_ONLY_CFG)
         self.sleep()
