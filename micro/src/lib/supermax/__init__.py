@@ -22,6 +22,8 @@ class MaxReading:
         "ir_amp",
         "coasting",
         "skin",
+        "motion",
+        "dyn_g",
     )
 
     def __init__(
@@ -35,6 +37,8 @@ class MaxReading:
         ir_amp=DEF_LED_AMP,
         coasting=False,
         skin=False,
+        motion=False,
+        dyn_g=0.0,
     ):
         self.bpm = bpm
         self.instant_bpm = instant_bpm
@@ -45,6 +49,8 @@ class MaxReading:
         self.ir_amp = ir_amp
         self.coasting = coasting
         self.skin = skin
+        self.motion = motion
+        self.dyn_g = dyn_g
 
     def copy_from(self, other):
         for slot in self.__slots__:
@@ -53,8 +59,12 @@ class MaxReading:
 
 class SuperMax:
 
-    def __init__(self, sda_pin, scl_pin, int_pin):
-        self.i2c = I2C(0, scl=Pin(scl_pin), sda=Pin(sda_pin), freq=400_000)
+    def __init__(self, sda_pin, scl_pin, int_pin, imu=None, i2c=None):
+        if i2c is not None:
+            self.i2c = i2c
+        else:
+            self.i2c = I2C(0, scl=Pin(scl_pin), sda=Pin(sda_pin), freq=400_000)
+
         devices = self.i2c.scan()
         if max30102.MAX3010X_I2C_ADDRESS not in devices:
             raise RuntimeError(
@@ -63,6 +73,7 @@ class SuperMax:
 
         self.sensor = max30102.MAX30102(i2c=self.i2c)
         self.int_pin = Pin(int_pin, Pin.IN, Pin.PULL_UP)
+        self.imu = imu
 
         self._ref_process_fifo = self._process_fifo
 
@@ -73,6 +84,10 @@ class SuperMax:
         self._seq = 0
         self._is_processing = False
         self._consecutive_rejected_beats = 0
+
+    def attach_imu(self, imu):
+        """Attach the MPU instance after initialization if it needs self.i2c first."""
+        self.imu = imu
 
     def setup(
         self,
@@ -89,20 +104,19 @@ class SuperMax:
         fifo_samples=16,
         max_bpm_jump=30.0,
         max_consecutive_rejects=3,
+        motion_thresh_g=0.11,
+        motion_holdoff_ms=400,
+        max_optical_slew=1500,
     ):
-
-        # --- 1. Reset and Idle ---
         self.sensor.soft_reset()
-        time.sleep_ms(100)
+        time.sleep_ms(50)
         self.sensor.shutdown()
         time.sleep_ms(20)
 
-        # --- 2. FIFO & Sampling Configuration ---
         self.fifo_samples = fifo_samples
         self.sensor.set_fifo_average(sample_avg)
         self.sensor.enable_fifo_rollover()
 
-        # Watermark register: 0x0F means trigger when 17 samples remain empty (15 full)
         self.sensor.i2c_set_register(
             max30102.MAX30105_FIFO_CONFIG, (0x03 << 5) | (0x01 << 4) | 0x0F
         )
@@ -110,7 +124,6 @@ class SuperMax:
         self.sensor.set_pulse_width(215)
         self.sensor.set_sample_rate(sample_rate)
 
-        # --- 3. Mode: Native SpO2 (Dual Red + IR) ---
         self.sensor.set_bitmask(
             max30102.MAX30105_MODE_CONFIG,
             max30102.MAX30105_MODE_MASK,
@@ -120,31 +133,26 @@ class SuperMax:
         self._set_led_amp(LED_IR, DEF_LED_AMP)
         self.sensor.set_pulse_amplitude_red(0)
 
-        # --- 4. Interrupts & Clear Status ---
-        self.sensor.i2c_set_register(
-            max30102.MAX30105_INT_ENABLE_1, 0x80
-        )  # A_FULL_EN
+        self.sensor.i2c_set_register(max30102.MAX30105_INT_ENABLE_1, 0x80)
         self.sensor.i2c_set_register(max30102.MAX30105_INT_ENABLE_2, 0x00)
 
         self.sensor.clear_fifo()
         _ = self.sensor.get_int_1()
         _ = self.sensor.get_int_2()
 
-        # --- 5. DSP Pipeline ---
         self.sample_freq = sample_rate / sample_avg
         self.sample_period_ms = int(1000 // self.sample_freq)
 
-        # IR -> Cardiac (BPM)
         self.ppg_filter = CascadedPPGFilter(
-            self.sample_freq, min_bpm, max_bpm, dc_tau_seconds=2.0
+            self.sample_freq, min_bpm, max_bpm, dc_tau_seconds=0.8
         )
         self.peak_detector = PPGPeakDetector(
             sampling_rate_hz=self.sample_freq,
             min_bpm=min_bpm,
             max_bpm=max_bpm,
-            decay_time_constant_sec=0.83,
-            threshold_fraction=0.40,
-            min_threshold_floor=3.0,
+            decay_time_constant_sec=0.75,
+            threshold_fraction=0.35,
+            min_threshold_floor=2.5,
             max_threshold_ceiling=5000.0,
             recent_buffer_size=5,
         )
@@ -163,10 +171,19 @@ class SuperMax:
         self.max_bpm_jump = max_bpm_jump
         self.max_consecutive_rejects = max_consecutive_rejects
 
+        # Motion Rejection State
+        self.motion_thresh_g = motion_thresh_g
+        self.motion_holdoff_ms = motion_holdoff_ms
+        self.max_optical_slew = max_optical_slew
+        self._motion_until_ms = time.ticks_add(time.ticks_ms(), -1000)
+        self._prev_clamped_ir = None
+        self._last_dyn_g = 0.0
+
         self.skin_present = False
         self.sample_count = 0
         self.last_beat_clock = time.ticks_ms()
-        self.warmup_beats_remaining = 2
+        self.warmup_beats_remaining = 0
+        self._filter_seeded = False
 
         self.sensor.wakeup()
         self._set_irq_handler()
@@ -189,8 +206,10 @@ class SuperMax:
         self.peak_detector.reset()
         self.bpm_tracker.reset()
         self.last_beat_clock = time.ticks_ms()
-        self.warmup_beats_remaining = 2
+        self.warmup_beats_remaining = 0
         self._consecutive_rejected_beats = 0
+        self._filter_seeded = False
+        self._prev_clamped_ir = None
 
         self.skin_present = False
         self.sample_count = 0
@@ -205,19 +224,46 @@ class SuperMax:
             buf.__init__()
         self._seq += 1
 
+    def _poll_imu(self, now_ms):
+        """Polls the MPU6050/6515 once per FIFO drain using read_accel_abs."""
+        if self.imu is None:
+            return False
+
+        try:
+            mag = self.imu.read_accel_abs(g=True)
+            dyn_g = abs(mag - 1.0)
+            self._last_dyn_g = dyn_g
+
+            # Optical pipeline motion holdoff
+            if dyn_g > self.motion_thresh_g:
+                self._motion_until_ms = time.ticks_add(
+                    now_ms, self.motion_holdoff_ms
+                )
+        except Exception:
+            pass
+
+        return time.ticks_diff(self._motion_until_ms, now_ms) > 0
+
     def do_agc(self, led, raw):
-        error = 0
         led_amp = self.led_amp_ir
         if raw < self.skin_threshold:
             if led_amp != DEF_LED_AMP:
                 self._set_led_amp(led, DEF_LED_AMP)
-                return
-        elif raw < self.target_raw_low and led_amp < 240:
+            return
+
+        if raw < (self.target_raw_low - 30000) and led_amp < 180:
+            new_amp = min(240, led_amp + 15)
+            self._set_led_amp(led, new_amp)
+            return
+
+        error = 0
+        if raw < self.target_raw_low and led_amp < 240:
             error = self.target_raw_low - raw
         elif raw > self.target_raw_high and led_amp > 15:
             error = self.target_raw_high - raw
         else:
             return
+
         new_amp = min(240, max(10, int(led_amp + error * 0.0005)))
         self._set_led_amp(led, new_amp)
 
@@ -225,15 +271,26 @@ class SuperMax:
         if ir_raw < self.skin_threshold:
             if self.skin_present:
                 self.skin_present = False
+                self._filter_seeded = False
+                self._prev_clamped_ir = None
         else:
             if not self.skin_present:
                 self.ppg_filter.reset()
                 self.peak_detector.reset()
                 self.bpm_tracker.reset()
                 self.last_beat_clock = cur_time
-                self.warmup_beats_remaining = 2
+                self.warmup_beats_remaining = 0
                 self._consecutive_rejected_beats = 0
                 self.skin_present = True
+                self._filter_seeded = False
+                self._prev_clamped_ir = -ir_raw
+
+            if not self._filter_seeded and hasattr(
+                self.ppg_filter, "dc_estimate"
+            ):
+                self.ppg_filter.dc_estimate = float(-ir_raw)
+                self._filter_seeded = True
+
         return self.skin_present
 
     def check_delta_change(self, candidate_ibi, current_time):
@@ -252,11 +309,18 @@ class SuperMax:
                     self._consecutive_rejected_beats = 0
             else:
                 self._consecutive_rejected_beats = 0
+
         if accept_beat:
             self.bpm_tracker.update(True, current_time, candidate_ibi)
         return accept_beat
 
-    def check_good_beat_and_get_ibi(self, ir_filtered, current_time):
+    def check_good_beat_and_get_ibi(
+        self, ir_filtered, current_time, is_moving
+    ):
+        if is_moving:
+            self.bpm_tracker.update(False, current_time, None)
+            return None
+
         is_beat = self.peak_detector.process(ir_filtered)
         if is_beat:
             self.last_beat_clock = current_time
@@ -277,7 +341,7 @@ class SuperMax:
     def do_watchdog(self, cur_time):
         if time.ticks_diff(cur_time, self.last_beat_clock) > self.auto_recal_ms:
             self.peak_detector.reset()
-            self.warmup_beats_remaining = 2
+            self.warmup_beats_remaining = 0
             self._consecutive_rejected_beats = 0
             self.last_beat_clock = cur_time
 
@@ -289,7 +353,6 @@ class SuperMax:
                 pass
 
     def _get_dual_sample(self, raw_data, i):
-        # Multi-LED frame: Red [0:3], IR [3:6]
         base = i * 6
         ir = self.sensor.fifo_bytes_to_int(raw_data[base + 3 : base + 6])
         return ir
@@ -297,7 +360,6 @@ class SuperMax:
     def _process_fifo(self, _):
         self._is_processing = True
         try:
-            # 1. Snapshot FIFO pointers and overflow status
             wr = ord(self.sensor.get_write_pointer()) & 0x1F
             rd = ord(self.sensor.get_read_pointer()) & 0x1F
             ovf = ord(
@@ -327,15 +389,15 @@ class SuperMax:
                 -((drained_samples - 1) * self.sample_period_ms),
             )
 
-            current_time = batch_start_time
+            is_moving = self._poll_imu(drain_finish_time)
+
             ir_raw = 0
             ir_filtered = 0.0
             skin_ok = False
-
             batch_has_beat = False
             latest_ibi = None
+            current_time = False
 
-            # 2. Iterate through each sample frame
             for i in range(drained_samples):
                 ir_raw = self._get_dual_sample(raw_bytes, i)
                 current_time = time.ticks_add(
@@ -344,52 +406,71 @@ class SuperMax:
                 self.sample_count += 1
 
                 skin_ok = self.check_skin_present(ir_raw, current_time)
-                ir_filtered = 0.0
 
                 if skin_ok:
-                    # IR -> Cardiac Pulse
-                    ir_filtered = self.ppg_filter.process(-ir_raw)
+                    inv_ir = -ir_raw
+                    if self._prev_clamped_ir is None:
+                        self._prev_clamped_ir = inv_ir
+                    else:
+                        delta = inv_ir - self._prev_clamped_ir
+                        limit = (
+                            self.max_optical_slew * 0.25
+                            if is_moving
+                            else self.max_optical_slew
+                        )
+                        if delta > limit:
+                            inv_ir = self._prev_clamped_ir + limit
+                        elif delta < -limit:
+                            inv_ir = self._prev_clamped_ir - limit
+                        self._prev_clamped_ir = inv_ir
+
+                    ir_filtered = self.ppg_filter.process(inv_ir)
                     raw_ibi = self.check_good_beat_and_get_ibi(
-                        ir_filtered, current_time
+                        ir_filtered, current_time, is_moving
                     )
                     if raw_ibi is not None:
                         batch_has_beat = True
                         latest_ibi = raw_ibi
 
-            # 3. Latch latest batch metrics and events into staging buffer
             buf = self._last_beat_buffer
             buf.ir_raw = ir_raw
             buf.ir_filtered = ir_filtered
             buf.ir_amp = self.led_amp_ir
             buf.skin = skin_ok
+            buf.motion = is_moving
+            buf.coasting = is_moving and (
+                self.bpm_tracker.estimated_bpm is not None
+            )
+            buf.dyn_g = round(self._last_dyn_g, 3)
 
-            # Latch beat state
             buf.beat = batch_has_beat
             if latest_ibi is not None:
                 buf.instant_bpm = round(60000.0 / latest_ibi, 1)
                 buf.raw_ibi_ms = round(latest_ibi, 1)
+                self._prev_clamped_ir = -ir_raw
+
             buf.bpm = (
                 round(self.bpm_tracker.estimated_bpm, 1)
                 if self.bpm_tracker.estimated_bpm is not None
                 else None
             )
 
-            # Housekeeping
-            self.do_agc(LED_IR, ir_raw)
+            if not is_moving:
+                self.do_agc(LED_IR, ir_raw)
+            else:
+                self.last_beat_clock = current_time
+
             self.do_watchdog(current_time)
 
-            # 4. Atomic seqlock transfer to reader buffer
             self._seq += 1
             self._write_buffer.copy_from(self._last_beat_buffer)
             self._seq += 1
 
         finally:
-            # 5. Clear interrupt status registers to unlatch open-drain INT pin
             _ = ord(self.sensor.get_int_1())
             _ = ord(self.sensor.get_int_2())
             self._is_processing = False
 
-            # Check if new samples accumulated while processing
             if self.int_pin.value() == 0:
                 try:
                     micropython.schedule(self._ref_process_fifo, 0)
