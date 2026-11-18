@@ -8,7 +8,7 @@ compile_file() {
     local rel_path="${1#$SOURCE_DIR/}"
     local dest_file="$BUILD_DIR/${rel_path%.py}.mpy"
     mkdir -p "$(dirname "$dest_file")"
-    mpy-cross -march=rv32imc -O2 "$1" -o "$dest_file"
+    mpy-cross -march=rv32imc -O3 "$1" -o "$dest_file"
 }
 mkdir -p "$BUILD_DIR"
 

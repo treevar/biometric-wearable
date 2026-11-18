@@ -15,7 +15,7 @@ EP_LIVE_BPM = "/api/readings/live_bpm"
 
 # DigiCert Global Root G2 Cert
 # Exipres Fri, 15 Jan 2038 12:00:00 GMT
-ROOT_CA_CERT_PATH="./cert.der"
+ROOT_CA_CERT_PATH="/root_cert.der"
 
 def good_code(code: int) -> bool:
     return 200 <= code < 300

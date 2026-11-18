@@ -4,12 +4,11 @@ from supermax import SuperMax, DEF_LED_AMP
 from netsender import NetSender
 import util
 import time
-from config import netCfg, genCfg
+from config import netCfg
 from webserver import WebServer
 from batchmanager import BatchManager
 import gc
 import machine
-import util
 
 SDA_PIN = 6
 SCL_PIN = 7
@@ -43,14 +42,14 @@ WIFI_CONNECT_WAIT = 60000
 WIFI_RETRY_TIME = 300000
 
 
-
+gc.threshold(4096)
 # Make sure cfgs are configured
 util.initGenCfg()
 net.initNetCfg()
-#super_max = SuperMax(SDA_PIN, SCL_PIN, INT_PIN)
+super_max = SuperMax(SDA_PIN, SCL_PIN, INT_PIN)
 batch_man = BatchManager()
 net_sender = NetSender(batch_man)
-#web_server = WebServer()
+web_server = WebServer()
 
 def start_captive_wifi_getter() -> bool:
     connected = False
@@ -60,68 +59,71 @@ def start_captive_wifi_getter() -> bool:
         netCfg.set("ssid", "")
         apCreds = net.startAP()
         print(f"Started AP with ssid: '{apCreds[0]}', pswd: '{apCreds[1]}'")
-        #web_server.start()
+        web_server.start()
         print("Started Server")
     return connected
 
 def end_web_server():
-    #web_server.stop()
+    web_server.stop()
     net.apInt.active(False)
 
-#def do_reading():
-#    bpm_sum = 0
-#    ibi_sum = 0
-#    readings_cnt = 0
-#    last_seen_seq = -1
-#    any_beat = False
-#    raw_ir = 0
-#    ir_amp = 0
-#    # Drain fifo READING_PER times, avg readings
-#    while readings_cnt < READINGS_PER:
-#        data, seq = super_max.get_latest()
-#        raw_ir = data.ir_raw
-#        ir_amp = data.ir_amp
-#        # Process print output only on beat or cadence
-#        is_beat = (seq != last_seen_seq) and data.beat
-#        if is_beat:
-#            any_beat = True
-#            last_seen_seq = seq
-#            gc.collect()
-#
-#        # Store
-#        if data.bpm and data.skin and not data.motion:
-#            readings_cnt += 1
-#            bpm_sum += data.bpm
-#            ibi_sum += data.raw_ibi_ms
-#            
-#        time.sleep_ms(10)
-#
-#    avg_bpm = bpm_sum / readings_cnt
-#    avg_ibi = ibi_sum / readings_cnt
-#    print(f"IR: {raw_ir} | AMP: {ir_amp} | BPM: {avg_bpm} | IBI: {avg_ibi} {"[BEAT]" if any_beat else ""}")
-#    batch_man.add_ppg_record(avg_bpm, avg_ibi, 1)
-#
-#def enter_light_sleep(ms):
-#    super_max._set_led_amp(0, 0)
-#    super_max.sensor.shutdown()
-#    super_max._rm_irq_handler()
-#    net_sender._close_sock()
-#    disable_radio()
-#    print(f"sleeping for {ms}ms")
-#    machine.lightsleep(ms)
-#
-#def wakeup():
-#    print("wakeup")
-#    super_max._set_irq_handler()
-#    super_max._set_led_amp(0, DEF_LED_AMP)
-#    super_max.sensor.wakeup()
+def do_reading():
+    bpm_sum = 0
+    ibi_sum = 0
+    readings_cnt = 0
+    last_seen_seq = -1
+    any_beat = False
+    raw_ir = 0
+    ir_amp = 0
+    # Drain fifo READING_PER times, avg readings
+    while readings_cnt < READINGS_PER:
+        data, seq = super_max.get_latest()
+        raw_ir = data.ir_raw
+        ir_amp = data.ir_amp
+        # Process print output only on beat or cadence
+        is_beat = (seq != last_seen_seq) and data.beat
+        if is_beat:
+            any_beat = True
+            last_seen_seq = seq
+            gc.collect()
+
+        # Store
+        if data.bpm and data.skin and not data.motion:
+            readings_cnt += 1
+            bpm_sum += data.bpm
+            ibi_sum += data.raw_ibi_ms
+            
+        time.sleep_ms(10)
+
+    avg_bpm = bpm_sum / readings_cnt
+    avg_ibi = ibi_sum / readings_cnt
+    print(f"IR: {raw_ir} | AMP: {ir_amp} | BPM: {avg_bpm} | IBI: {avg_ibi} {"[BEAT]" if any_beat else ""}")
+    batch_man.add_ppg_record(avg_bpm, avg_ibi, 1)
+
+def enter_light_sleep(ms):
+    super_max._set_led_amp(0, 0)
+    super_max.sensor.shutdown()
+    super_max._rm_irq_handler()
+    net_sender._close_sock()
+    disable_radio()
+    print(f"sleeping for {ms}ms")
+    machine.lightsleep(ms)
+
+def wakeup():
+    print("wakeup")
+    super_max._set_irq_handler()
+    super_max._set_led_amp(0, DEF_LED_AMP)
+    super_max.sensor.wakeup()
 
 def disable_radio():
+    net_sender._close_sock()
     try:
-        net.staInt.disconnect()
+        if net.staInt.isconnected():
+            net.staInt.disconnect()
+            time.sleep_ms(100)
         net.staInt.active(False)
         end_web_server()
-    except:
+    except Exception:
         pass
 
 def wait_for_wifi(ms):
@@ -140,11 +142,11 @@ def wait_for_wifi(ms):
 # Fn 
 
 
-#def send_live_bpm():
-#    bpm = super_max.bpm_tracker.estimated_bpm
-#    if(bpm != None):
-#        if(not net_sender.send_live_bpm(bpm)):
-#            print("Couldnt send live bpm")
+def send_live_bpm():
+    bpm = super_max.bpm_tracker.estimated_bpm
+    if(bpm != None):
+        if(not net_sender.send_live_bpm(bpm)):
+            print("Couldnt send live bpm")
 
 
 #1 Prompt user for wifi and pswd if cant connect to wifi
@@ -170,9 +172,10 @@ def main():
         print("Backend up")
     else:
         print("backend down")
-    return
+        return
     #2
     disable_radio()
+    print("radio off")
 
     start_time = time.ticks_ms()
     send_batch_start = start_time
@@ -193,13 +196,14 @@ def main():
     has_data = batch_man.has_saved_data()
     send_live = False
     can_sleep = False
+    last_live_send_ts = 0
     try:
         while True:
                 # Reading done
                 if(time.ticks_diff(time.ticks_ms(), start_time) >= READING_TIME):
                     send_batch_start = time.ticks_ms()
                     has_data = batch_man.has_saved_data() or batch_man.commit_batch() != None
-                    if(net_disabled_until and time.ticks_diff(net_disabled_until, time.ticks_ms())):
+                    if(net_disabled_until and time.ticks_diff(net_disabled_until, time.ticks_ms()) <= 0):
                         net_disabled_until = 0
                     if(has_data and not net_disabled_until):
                         start_captive_wifi_getter()
@@ -220,6 +224,10 @@ def main():
                     wakeup()
                     start_time = time.ticks_ms()
                     can_sleep = False
+                if(send_live):
+                    if(time.ticks_diff(time.ticks_ms(), last_live_send_ts) >= LIVE_INTERVAL):
+                        send_live_bpm()
+                        last_live_send_ts = time.ticks_ms()
 
     except KeyboardInterrupt:
             print("\nStopping monitor and closing network sockets...")
