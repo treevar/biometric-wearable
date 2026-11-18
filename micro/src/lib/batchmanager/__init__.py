@@ -2,7 +2,7 @@ import os
 import gc
 from config import genCfg
 from batchmanager.sequence import SequenceTracker
-from util import format_iso8601_from_ms, get_ms_since_epoch
+from util import format_iso8601_from_ms, get_ms_since_epoch, dir_has_files
 
 def normalize_quality(q):
     return round(q / 100.0, 2) if q > 1.0 else round(q, 2)
@@ -75,6 +75,12 @@ class BatchManager:
             self.imu_data.append((round(data0, 2), int(data1), sqi, offset_ms))
         self._commit_if_full()
 
+    def batch_has_data(self):
+        return self.ppg_data or self.imu_data
+
+    def has_saved_data(self):
+        return dir_has_files(self.dir)
+
     def add_ppg_record(self, bpm, rr_interval, quality_score, timestamp=None):
         self._add_record(RECORD_PPG, bpm, rr_interval, quality_score, timestamp)
 
@@ -83,7 +89,7 @@ class BatchManager:
 
     def commit_batch(self, battery_percent=None):
         """Flushes in-memory readings to flash strictly adhering to the upload contract."""
-        if not self.ppg_data and not self.imu_data:
+        if not self.batch_has_data():
             return None
 
         # Check flash headroom, purge oldest if full

@@ -38,6 +38,15 @@ def get_ms_since_epoch():
     ms = ns // 1_000_000
     return ms
 
+def dir_has_files(dir):
+    if(not file_exists(dir)):
+        return False
+    try:
+        files = os.listdir(dir)
+        return len(files) > 0
+    except:
+        return False
+
 # Clears all files in a dir
 def clean_dir(dir: str, del_dir=False):
     if(dir == '/'): # disallow deleting entire root
