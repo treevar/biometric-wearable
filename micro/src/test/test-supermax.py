@@ -67,8 +67,7 @@ def main():
             time.sleep_ms(10)
 
     except KeyboardInterrupt:
-        sensor._set_led_amp(0, 0)
-        sensor.sensor.shutdown()
+        sensor.shutdown()
         print("\nShutdown complete.")
 
 
