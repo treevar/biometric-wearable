@@ -85,10 +85,6 @@ class SuperMax:
         self._is_processing = False
         self._consecutive_rejected_beats = 0
 
-    def attach_imu(self, imu):
-        """Attach the MPU instance after initialization if it needs self.i2c first."""
-        self.imu = imu
-
     def setup(
         self,
         sample_rate=400,
@@ -108,6 +104,7 @@ class SuperMax:
         motion_holdoff_ms=400,
         max_optical_slew=1500,
     ):
+        print('setup')
         self.sensor.soft_reset()
         time.sleep_ms(50)
         self.sensor.shutdown()
@@ -224,23 +221,24 @@ class SuperMax:
             buf.__init__()
         self._seq += 1
 
+    def attach_imu(self, motion_tracker, motion_thresh_g=0.11, motion_holdoff_ms=1500):
+        """Attach a MotionTracker instance (reads cached dyn_g, no I2C)."""
+        self.imu = motion_tracker
+        self.motion_thresh_g = motion_thresh_g
+        self.motion_holdoff_ms = motion_holdoff_ms
+
     def _poll_imu(self, now_ms):
-        """Polls the MPU6050/6515 once per FIFO drain using read_accel_abs."""
+        """Check cached dynamic g from MotionTracker and update motion holdoff."""
         if self.imu is None:
             return False
 
-        try:
-            mag = self.imu.read_accel_abs(g=True)
-            dyn_g = abs(mag - 1.0)
-            self._last_dyn_g = dyn_g
+        dyn_g = self.imu.dyn_g
+        self._last_dyn_g = dyn_g
 
-            # Optical pipeline motion holdoff
-            if dyn_g > self.motion_thresh_g:
-                self._motion_until_ms = time.ticks_add(
-                    now_ms, self.motion_holdoff_ms
-                )
-        except Exception:
-            pass
+        if dyn_g > self.motion_thresh_g:
+            self._motion_until_ms = time.ticks_add(
+                now_ms, self.motion_holdoff_ms
+            )
 
         return time.ticks_diff(self._motion_until_ms, now_ms) > 0
 
@@ -423,7 +421,6 @@ class SuperMax:
                         elif delta < -limit:
                             inv_ir = self._prev_clamped_ir - limit
                         self._prev_clamped_ir = inv_ir
-
                     ir_filtered = self.ppg_filter.process(inv_ir)
                     raw_ibi = self.check_good_beat_and_get_ibi(
                         ir_filtered, current_time, is_moving
@@ -466,7 +463,7 @@ class SuperMax:
             self._write_buffer.copy_from(self._last_beat_buffer)
             self._seq += 1
 
-        finally:
+        finally:    
             _ = ord(self.sensor.get_int_1())
             _ = ord(self.sensor.get_int_2())
             self._is_processing = False

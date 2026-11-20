@@ -7,6 +7,8 @@ import time
 from config import netCfg
 from webserver import WebServer
 from batchmanager import BatchManager
+from motion import MotionTracker
+from mpu6050 import MPU6050
 import gc
 import machine
 
@@ -32,6 +34,11 @@ REJECTION_G_FORCE = 0.11
 HOLDOFF_MS = 400
 MAX_OPTICAL_SLEW = 1500
 
+MPU_INTERVAL=50
+MPU_THRESH=0.11
+MPU_MAX=0.5
+MPU_HOLDOFF=1500
+
 # Net Sending Config
 READINGS_PER=10
 READING_TIME=60000
@@ -50,6 +57,8 @@ super_max = SuperMax(SDA_PIN, SCL_PIN, INT_PIN)
 batch_man = BatchManager()
 net_sender = NetSender(batch_man)
 web_server = WebServer()
+mpu = MPU6050(super_max.i2c)
+motion_tracker = MotionTracker(mpu, period_ms=MPU_INTERVAL, max_g=MPU_MAX, event_thresh_g=MPU_THRESH, event_cooldown_ms=MPU_HOLDOFF)
 
 def start_captive_wifi_getter() -> bool:
     connected = False
@@ -190,7 +199,8 @@ def main():
                 MAX_BPM_JUMP, MAX_CONSECUTIVE_REJECTS,
                 REJECTION_G_FORCE, HOLDOFF_MS,
                 MAX_OPTICAL_SLEW)
-
+    super_max.attach_imu(motion_tracker)
+    motion_tracker.start()
     #8
     net_disabled_until = 0
     has_data = batch_man.has_saved_data()
@@ -201,6 +211,8 @@ def main():
         while True:
                 # Reading done
                 if(time.ticks_diff(time.ticks_ms(), start_time) >= READING_TIME):
+                    lvl, cnt = motion_tracker.pop_epoch()
+                    batch_man.add_imu_record(lvl, cnt, 1)
                     send_batch_start = time.ticks_ms()
                     has_data = batch_man.has_saved_data() or batch_man.commit_batch() != None
                     if(net_disabled_until and time.ticks_diff(net_disabled_until, time.ticks_ms()) <= 0):
