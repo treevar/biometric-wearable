@@ -16,4 +16,4 @@ Flashes firmware, loads other needed files, and sets config.
 ```./flash_and_load.sh```
 
 config is loaded from .env if there is one, else you will be prompted.
-Keys are 'DEF_SSID', 'DEF_PSWD', 'DEF_AUTH_TOKEN'
+Keys are 'DEF_SSID', 'DEF_PSWD', 'DEF_AUTH_TOKEN', 'DEF_ID'
