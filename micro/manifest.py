@@ -1,0 +1,15 @@
+include("$(PORT_DIR)/boards/manifest.py")
+
+package("supermax", base_path="src/lib")
+package("max30102", base_path="src/lib")
+package("batchmanager", base_path="src/lib")
+package("config", base_path="src/lib")
+package("dns", base_path="src/lib")
+package("micropyserver", base_path="src/lib")
+package("mpu6050", base_path="src/lib")
+package("netsender", base_path="src/lib")
+package("webserver", base_path="src/lib")
+package("peakdetector", base_path="src/lib")
+
+package("net.py", base_path="src")
+package("util.py", base_path="src")

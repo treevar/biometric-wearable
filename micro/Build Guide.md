@@ -1,16 +1,19 @@
 # Install deps
-```sudo apt-get update && sudo apt-get install -y git wget flex bison gperf python3 python3-pip python3-venv cmake ninja-build ccache libffi-dev libssl-dev dfu-util libusb-1.0-0```
+Only needs to be done once
 
-# Install esp-idf
-```mkdir -p ~/esp && cd ~/esp```
-```git clone -b v5.5.5 --recursive https://github.com/espressif/esp-idf.git```
-```cd ~/esp/esp-idf```
-```./install.sh esp32c3```
+```./install_esp_idf.sh```
 
 # Build firmware
-```source ~/esp/esp-idf/export.sh```
-```cd ~/Documents/code/micropython```
-```make -C mpy-cross```
-```cd ports/esp32```
-```make submodules```
-```make BOARD=ESP32_GENERIC_C3```
+Files listed in manifest.py are added to the firmware.
+
+```./build_firmware.sh```
+
+The binary is placed in bin/firmware.bin
+
+# Flash
+Flashes firmware, loads other needed files, and sets config.
+
+```./flash_and_load.sh```
+
+config is loaded from .env if there is one, else you will be prompted.
+Keys are 'DEF_SSID', 'DEF_PSWD', 'DEF_AUTH_TOKEN'
