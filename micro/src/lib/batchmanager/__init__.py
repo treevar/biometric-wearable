@@ -118,8 +118,7 @@ class BatchManager:
                 '"batch_id":"%s",'
                 '"recorded_at":"%s",'
                 '"battery_percent":%.1f,'
-                '"firmware_version":"%s",'
-                '"heart_readings":['
+                '"firmware_version":"%s"'
                 % (
                     self.device_id,
                     batch_str_id,
@@ -128,27 +127,32 @@ class BatchManager:
                     self.firmware_version,
                 )
             )
-
-            # Heart readings array
-            for i, (bpm, rr, sqi, off) in enumerate(self.ppg_data):
-                if i > 0:
-                    f.write(",")
-                f.write(
-                    '{"offset_ms":%d,"heart_rate_bpm":%s,"rr_interval_ms":%d,"quality_score":%.2f}'
-                    % (off, bpm, rr, sqi)
-                )
+            if(self.ppg_data):
+                f.write(",\n")
+                f.write('"heart_readings":[')
+                # Heart readings array
+                for i, (bpm, rr, sqi, off) in enumerate(self.ppg_data):
+                    if i > 0:
+                        f.write(",")
+                    f.write(
+                        '{"offset_ms":%d,"heart_rate_bpm":%s,"rr_interval_ms":%d,"quality_score":%.2f}'
+                        % (off, bpm, rr, sqi)
+                    )
+                f.write("]")
 
             # Movement summaries array
-            f.write('],"movement_summaries":[')
-            for i, (lvl, cnt, sqi, off) in enumerate(self.imu_data):
-                if i > 0:
-                    f.write(",")
-                f.write(
-                    '{"offset_ms":%d,"movement_level":%.2f,"movement_count":%d,"quality_score":%.2f}'
-                    % (off, lvl, cnt, sqi)
-                )
-
-            f.write(']}')
+            if(self.imu_data):
+                f.write(",\n")
+                f.write('"movement_summaries":[')
+                for i, (lvl, cnt, sqi, off) in enumerate(self.imu_data):
+                    if i > 0:
+                        f.write(",")
+                    f.write(
+                        '{"offset_ms":%d,"movement_level":%.2f,"movement_count":%d,"quality_score":%.2f}'
+                        % (off, lvl, cnt, sqi)
+                    )
+                f.write("]")
+            f.write('}')
 
         # Clear RAM buffers
         self.ppg_data.clear()
