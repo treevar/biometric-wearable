@@ -56,6 +56,18 @@ class MaxReading:
         for slot in self.__slots__:
             setattr(self, slot, getattr(other, slot))
 
+    def __str__(self):
+        return {"bpm":self.bpm, 
+                "instant_bpm":self.instant_bpm, 
+                "is_beat":self.beat, 
+                "raw_ibi_ms":self.raw_ibi_ms, 
+                "ir_raw":self.ir_raw, 
+                "ir_filtered":self.ir_filtered,
+                "ir_amp":self.ir_amp,
+                "is_coasting":self.coasting,
+                "is_contact_skin":self.skin
+                }
+
 
 class SuperMax:
 
@@ -488,3 +500,7 @@ class SuperMax:
             seq_after = self._seq
             if seq_before == seq_after:
                 return self._read_buffer, seq_after
+
+    def shutdown(self):
+        self._set_led_amp(0,0)
+        self.sensor.shutdown()
