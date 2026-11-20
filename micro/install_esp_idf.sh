@@ -4,8 +4,9 @@ sudo apt-get update && sudo apt-get install -y git wget flex bison gperf python3
 git clone https://github.com/micropython/micropython.git
 cd micropython
 make -C mpy-cross
+cd ../
 
-INSTALL_DIR=~/esp
+INSTALL_DIR=./esp
 
 mkdir -p $INSTALL_DIR
 cd $INSTALL_DIR

@@ -20,6 +20,9 @@ fi
 if [ -z $DEF_PSWD ]; then
     read -p "Enter pswd: " DEF_PSWD
 fi
+if [ -z $DEF_ID ]; then
+    read -p "Enter Device ID: " 
+fi
 if [ -z $DEF_AUTH_TOKEN ]; then
     read -p "Enter auth token: " DEF_AUTH_TOKEN
 fi
@@ -33,5 +36,9 @@ for src in "${!bare_files[@]}"; do
 done
 
 # Set config
-set_cmd="from config import netCfg; netCfg.set('ssid','${DEF_SSID}',False); netCfg.set('pswd','${DEF_PSWD}',False); netCfg.set('srv_auth_token','${DEF_AUTH_TOKEN}')"
+set_cmd="from config import netCfg, genCfg; 
+netCfg.set('ssid','${DEF_SSID}',False); 
+netCfg.set('pswd','${DEF_PSWD}',False); 
+netCfg.set('srv_auth_token','${DEF_AUTH_TOKEN}');
+genCfg.set('id', '${DEF_ID}')"
 mpremote exec "$set_cmd"
