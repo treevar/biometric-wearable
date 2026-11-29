@@ -88,13 +88,13 @@ class MotionTracker:
     def _on_timer(self, _):
         if not self._busy:
             try:
+                self._busy = True
                 micropython.schedule(self._ref_sample, 0)
             except RuntimeError:
-                pass
+                self._busy = False
 
     def sample(self, _=0):
         """Read IMU once and update epoch accumulators."""
-        self._busy = True
         try:
             mag = self.imu.read_accel_abs(g=True)
             dyn = abs(mag - 1.0)
