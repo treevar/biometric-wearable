@@ -244,9 +244,9 @@ def main():
         print("[+] Backend up")
     else:
         print("[!] Backend down")
-    #if(not send_live):
-    disable_radio()
-    netCfg.set("ssid", "")
+    if(not send_live):
+        disable_radio()
+    #netCfg.set("ssid", "")
     # Time HAS to be synced before we can start recording batches
     super_max.setup(SAMPLE_RATE, SAMPLE_AVG, 
                     MIN_BPM, MAX_BPM, 
