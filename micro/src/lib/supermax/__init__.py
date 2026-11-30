@@ -86,6 +86,7 @@ class SuperMax:
         self.sensor = max30102.MAX30102(i2c=self.i2c)
         self.int_pin = Pin(int_pin, Pin.IN, Pin.PULL_UP)
         self.imu = imu
+        self.is_setup = False
 
         self._ref_process_fifo = self._process_fifo
 
@@ -116,7 +117,6 @@ class SuperMax:
         motion_holdoff_ms=400,
         max_optical_slew=1500,
     ):
-        print('setup')
         self.sensor.soft_reset()
         time.sleep_ms(50)
         self.sensor.shutdown()
@@ -193,6 +193,8 @@ class SuperMax:
         self.last_beat_clock = time.ticks_ms()
         self.warmup_beats_remaining = 0
         self._filter_seeded = False
+
+        self.is_setup = True
 
         self.sensor.wakeup()
         self._set_irq_handler()
@@ -368,7 +370,6 @@ class SuperMax:
         return ir
 
     def _process_fifo(self, _):
-        self._is_processing = True
         try:
             wr = ord(self.sensor.get_write_pointer()) & 0x1F
             rd = ord(self.sensor.get_read_pointer()) & 0x1F
@@ -479,12 +480,15 @@ class SuperMax:
             _ = ord(self.sensor.get_int_1())
             _ = ord(self.sensor.get_int_2())
             self._is_processing = False
-
-            if self.int_pin.value() == 0:
-                try:
-                    micropython.schedule(self._ref_process_fifo, 0)
-                except RuntimeError:
-                    pass
+            self._clear_int()
+            
+    def _clear_int(self):
+        if self.int_pin.value() == 0:
+            try:
+                self._is_processing = True
+                micropython.schedule(self._ref_process_fifo, 0)
+            except RuntimeError:
+                pass
 
     def get_latest(self):
         while True:

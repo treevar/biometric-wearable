@@ -72,11 +72,13 @@ class MicroPyServer(object):
             except Exception as e:
                 self._internal_error(e)
             finally:
-                self._connect.close()
+                if(self._connect):
+                    self._connect.close()
 
     def stop(self):
         """ Stop the server """
-        self._connect.close()
+        if(self._connect):
+            self._connect.close()
         self._sock.close()
         self._sock = None
         #print("Server stop")
@@ -91,9 +93,11 @@ class MicroPyServer(object):
 
     def send(self, data):
         """ Send data to client """
-        if self._connect is None:
-            raise Exception("Can't send response, no connection instance")
-        self._connect.sendall(data.encode())
+        if self._connect:
+            self._connect.sendall(data.encode())
+        else:
+            pass
+            #raise Exception("Can't send response, no connection instance")
 
     def find_route(self, request):
         """ Find route """

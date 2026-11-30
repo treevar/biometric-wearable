@@ -99,10 +99,12 @@ def startAP(ssid: str | None = None, pswd: str | None = None) -> tuple[str, str]
         ssid = netCfg.get("ap_ssid")
         if(not ssid):
             ssid = DEF_SSID.format(getLast4Mac(network.AP_IF))
+            netCfg.set('ap_ssid', ssid)
     if(pswd == None):
         pswd = netCfg.get("ap_pswd")
         if(not pswd):
             pswd = randStr(8)
+            netCfg.set('ap_pswd', pswd)
     ipaddr = netCfg.get("ap_ip")
     if(not ipaddr):
         netCfg.set("ap_ip", "192.168.1.1")
@@ -130,7 +132,7 @@ def connectToWifiAsync(ssid: str, paswd: str) -> None:
 def connectToWifi(ssid: str, paswd: str, timeout: int = 10000, dns: str | None="1.1.1.1") -> int:
     connectToWifiAsync(ssid, paswd,)
     startTime = time.ticks_ms()
-    sys.stdout.write("Connecting to {}...".format(ssid))
+    sys.stdout.write(f"[*] Connecting to {ssid}...")
     while(not staInt.isconnected() and time.ticks_diff(time.ticks_ms(), startTime) <= timeout):
         sys.stdout.write('.')
         time.sleep_ms(500)

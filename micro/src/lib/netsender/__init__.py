@@ -248,7 +248,7 @@ class NetSender:
                 return True
 
         except Exception as e:
-            print(f"[Upload] Failed for {batch_file_path}: {e}")
+            print(f"[!] NetSender.send_batch(): Batch upload failed for {batch_file_path}: {e}")
             return False
         finally:
             del payload
@@ -257,14 +257,15 @@ class NetSender:
     # Tries sending all batches in flash, returning early on batch upload failure
     def send_batches(self) -> bool:
         if self._batch_man is None:
-            print("no batchmanager attached to send batches")
+            print("[!] NetSender.send_batches(): No batchmanager attached to send batches")
             return False
         batch = self._batch_man.get_earliest()
         while batch:
             success = self.send_batch(batch)
             if not success:
-                return False
-            self._batch_man.rm_earliest()
+                print(f"[!] Batch could not be sent '{batch}'")
+            else:
+                self._batch_man.rm_earliest()
             batch = self._batch_man.get_earliest()
         return True
 

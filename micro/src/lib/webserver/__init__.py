@@ -46,7 +46,7 @@ class WebServer:
         return "HTTP/{} {}\r\nContent-Type: {}\r\n\r\n".format(net.HTTP_VER, status, contentType)
     def _startServerWithDNS(self):
         if( not net.startCaptiveDNS()):
-            print("Error starting DNS")
+            print("[!] Error starting DNS")
         self.server.start()
     def start(self):
         if(self._active): return
@@ -54,7 +54,7 @@ class WebServer:
             _thread.start_new_thread(self._startServerWithDNS, ())
             self._active = True
         except Exception as e:
-            print("Failed starting web server: {}".format(e))
+            print(f"[!] Failed starting web server: {e}")
     def stop(self):
         self._active = False
         self.server.stop()
@@ -91,21 +91,20 @@ class WebServer:
         header = self._createResHeader()
         self.server.send(header)
         self.server.send("Trying to connect to interface...") 
-        self.stop() #Close connection as connecting to wifi can take a bit
-        net.stopAp()
+        self.server.stop() #Close connection as connecting to wifi can take a bit
         if(pswd == None): #Could be an open network
             pswd = ""
-        print("Connecting to ssid: '{}', paswd: '{}'".format(ssid, pswd))
+        print(f"[*] Connecting to ssid: '{ssid}', pswd: '{pswd}'")
         conStat = net.connectToWifi(ssid, pswd)
         if(conStat != network.STAT_GOT_IP):
-            print("Failed connecting to wifi, restarting AP")
+            print("[!] Failed connecting to wifi, restarting AP")
             net.stopSta()
-            net.startAP(pswd="12345678")
             self.server.start()
         else:
+            net.stopAp()
             netCfg.set("ssid", ssid, save=False)
             netCfg.set("pswd", pswd)
-            print("Connected to wifi with ip: ", net.staInt.ipconfig("addr4"))
+            print("[+] Connected to wifi with ip: ", net.staInt.ipconfig("addr4"))
     def defHandler(self, req: str):
         self.server.send(REDIRECT_RESP)
         
