@@ -232,8 +232,7 @@ def main():
 
     # Need to wait for for connection because our time has to be synced
     print("[*] Getting initial connection")
-    get_connection()
-    while(not connectedToWifi()):
+    while(get_connection() != CONN_GOOD):
         time.sleep_ms(100)
     if(not net.syncTime()):
         raise RuntimeError("Couldn't sync time")
