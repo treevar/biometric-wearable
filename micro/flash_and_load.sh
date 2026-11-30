@@ -5,6 +5,8 @@ source .venv/bin/activate
 declare -A bare_files=(
     ["src/lib/netsender/root_cert.der"]="/root_cert.der"
     ["src/lib/bandpass/__init__.py"]="/bandpass.py"
+    ["src/test/test-full.py"]="/full_script.py"
+    ["src/main.py"]="/main.py"
 )
 
 # Get config
