@@ -19,38 +19,55 @@ INT_PIN = 8
 # Sensor Config
 SAMPLE_RATE = 400
 SAMPLE_AVG = 8
-MIN_BPM = 40
+# Max and min BPM, will reject anything outside these
+MIN_BPM = 40 
 MAX_BPM = 200
-SKIN_THRESHOLD = 30000
-TARGET_RAW_LOW = 80000
+# Raw ir threshold for skin being present
+SKIN_THRESHOLD = 30000 
+# Targets used for LED gain control
+TARGET_RAW_LOW = 80000 
 TARGET_RAW_HIGH = 100000
-TRACKER_ALPHA = 0.3
+# Alpha beta filter vars
+TRACKER_ALPHA = 0.3 
 TRACKER_BETA = 0.02
+# Time to wait without good data before recalibrating
 AUTO_RECAL_MS = 3000
+# When max int pin triggers
 FIFO_ALMOST_FULL = 17
+# Max bpm delta between readings
 MAX_BPM_JUMP = 25
 MAX_CONSECUTIVE_REJECTS = 3
+# If mpu reads over this value then data from max is rejected
 REJECTION_G_FORCE = 0.11
 HOLDOFF_MS = 400
+# Max raw value change between readings
 MAX_OPTICAL_SLEW = 1500
 
+# Reading interval in ms
 MPU_INTERVAL=50
 MPU_THRESH=0.11
+# Used for calucating mvmt level
 MPU_MAX=0.5
 MPU_HOLDOFF=1500
 
 # Net Sending Config
+# Number of readings to average per record
 READINGS_PER=10
+# How long to read for
 READING_TIME=60000
+# How long to sleep for
 READING_INTERVAL=60000
+# How often to send live bpm
 LIVE_INTERVAL = 30000
 
+# Time to wait for captive portal
 CAPTIVE_WAIT = 60000 
+# Time to wait for connecting to wifi
 WIFI_CONNECT_TIME = 10000
+# Time to disable net for when we can't connect
 WIFI_RETRY_TIME = 300000
 
 
-#gc.threshold(4096)
 # Make sure cfgs are configured
 util.initGenCfg()
 net.initNetCfg()
@@ -75,6 +92,12 @@ CONN_TIMEOUT = 3    # CAPTIVE_WAIT reached (Will be on timeout for WIFI_RETRY_TI
 wifi_connect_start = 0
 ap_start_time = 0
 last_conn_state = CONN_WAIT
+# Tries to get a wifi connection
+# First checks if already connected
+# Then tries to connect to saved wifi
+# Then starts captive portal
+# Finally if no connection is made it timesout
+# Should be called anytime a net connection is needed
 def get_connection() -> int:
     global wifi_connect_start, ap_start_time, last_conn_state
 
@@ -109,6 +132,7 @@ def end_web_server():
     if(web_server._active):
         web_server.stop()
 
+# Disables WiFi radios
 def disable_radio():
     global wifi_connect_start
     try:
@@ -131,17 +155,21 @@ def send_live_bpm():
     else:
         print("[!] No bpm to send")
 
+
+# Netowrk actions that have been requested. A value over 0 means a req for that action was made
 net_actions = {
     "live":0, # Send live BPM
     "batch":0,# Send batches
     "reqs":0  # Sum of total reqs
 }
 
+# Add a network action to queue
 def add_net_action(action):
     global net_actions
     net_actions[action] += 1
     net_actions["reqs"] += 1
 
+# Remove a network action from queue
 def clear_net_action(action):
     global net_actions
     net_actions["reqs"] -= net_actions[action]
@@ -156,20 +184,19 @@ def do_reading():
     any_beat = False
     raw_ir = 0
     ir_amp = 0
-    # Drain fifo READING_PER times, avg readings
+    # Read READINGS_PER times and avg
     start_ticks = time.ticks_ms()
     skin_in_sample = False
+    # Has 1 second timeout so we dont hang here
     while readings_cnt < READINGS_PER and not tick_diff_reached(start_ticks, 1000):
         data, seq = super_max.get_latest()
         raw_ir = data.ir_raw
         ir_amp = data.ir_amp
-        # Process print output only on beat or cadence
         is_beat = (seq != last_seen_seq) and data.beat
         if is_beat:
             any_beat = True
             last_seen_seq = seq
 
-        # Store
         if(data.skin):
             skin_in_sample = True
         if data.bpm and data.skin and not data.motion:
@@ -245,7 +272,6 @@ def main():
         print("[!] Backend down")
     if(not send_live):
         disable_radio()
-    #netCfg.set("ssid", "")
     # Time HAS to be synced before we can start recording batches
     super_max.setup(SAMPLE_RATE, SAMPLE_AVG, 
                     MIN_BPM, MAX_BPM, 
@@ -262,25 +288,28 @@ def main():
 
     start_time = time.ticks_ms() # Start time of current cycle
     last_live_send_ts = start_time
-    send_batch_start = start_time # Time when batches were reguested to send
+    send_batch_start = start_time # Time when batches were requested to send
 
 
     loop_sleep = 100
     while True:
         do_reading()
+        # Reset net disabled if we have reached the point
         if(net_disabled_until and time.ticks_diff(net_disabled_until, time.ticks_ms()) <= 0):
             net_disabled_until = 0
         # Reading done
         if(send_batch and tick_diff_reached(start_time, READING_TIME)):
+            # Add mpu data
             lvl, cnt = motion_tracker.pop_epoch()
             batch_man.add_imu_record(lvl, cnt, 1)
-            send_batch_start = time.ticks_ms()
+            send_batch_start = time.ticks_ms() # Time when we req to send batch. Is used to calucate how long to sleep for
             batch_name = batch_man.commit_batch()
             has_data = batch_man.has_saved_data() or batch_name != None
             if(has_data):
                 if(batch_name):
                     print(f"[*] At batch {batch_name}")
                 add_net_action("batch")
+            # Reading time over so we can sleep
             can_sleep = True
             start_time = time.ticks_ms()
         if(send_live and tick_diff_reached(last_live_send_ts, LIVE_INTERVAL)):
@@ -301,11 +330,11 @@ def main():
             elif(conn_stat == CONN_TIMEOUT):
                 print(f"[!] Failed getting internet connection. Retrying in {WIFI_RETRY_TIME/1000} s")
                 net_disabled_until = time.ticks_add(time.ticks_ms(), WIFI_RETRY_TIME)
-
+        # No net actions in queue and we can sleep
         elif(can_sleep and not send_live):
             sleep_time = READING_INTERVAL - time.ticks_diff(time.ticks_ms(), send_batch_start)
             if(sleep_time > 0):
-                enter_light_sleep(sleep_time)
+                enter_light_sleep(sleep_time) # Execution will pause here for sleep_time ms
             wakeup()
             start_time = time.ticks_ms()
             can_sleep = False
