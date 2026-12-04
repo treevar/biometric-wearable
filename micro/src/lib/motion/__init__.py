@@ -2,7 +2,6 @@ import time
 import micropython
 from machine import Timer
 
-
 class MotionTracker:
     __slots__ = (
         "imu",
@@ -20,6 +19,12 @@ class MotionTracker:
         "_timer",
         "_busy",
         "_ref_sample",
+        "_tap_ts",
+        "_tap_cooldown_ms"
+        "_taps",
+        "_tap_jerk_g",
+        "_tap_debounce_ms",
+        "_prev_dyn"
     )
 
     def __init__(
@@ -30,6 +35,9 @@ class MotionTracker:
         noise_floor_g=0.03,
         event_thresh_g=0.11,
         event_cooldown_ms=400,
+        tap_jerk_g=0.35,
+        tap_debounce_ms=120,
+        tap_cooldown_ms=150
     ):
         """
         imu:               Initialized MPU6050 instance (with read_accel_abs).
@@ -57,6 +65,14 @@ class MotionTracker:
         self._timer = None
         self._busy = False
         self._ref_sample = self.sample
+
+        self._tap_ts = 0
+        self._last_tap_ts = 0
+        self._tap_cooldown_ms = tap_cooldown_ms
+        self.taps = 0
+        self._tap_jerk_g = tap_jerk_g
+        self._tap_debounce_ms = tap_debounce_ms
+        self._prev_dyn = 0.0
 
     def start(self, timer_id=0):
         """Start background polling via hardware timer + micropython.schedule."""
@@ -93,13 +109,32 @@ class MotionTracker:
             except RuntimeError:
                 self._busy = False
 
+    def _detect_tap(self, dyn, now):
+        jerk = dyn - self._prev_dyn
+        self._prev_dyn = dyn
+
+        if jerk >= self._tap_jerk_g and time.ticks_diff(now, self._tap_ts) >= self._tap_debounce_ms:
+            self._tap_ts = now
+            return True
+
+        return False
+
     def sample(self, _=0):
         """Read IMU once and update epoch accumulators."""
         try:
             mag = self.imu.read_accel_abs(g=True)
             dyn = abs(mag - 1.0)
             self.dyn_g = dyn
-
+            now = time.ticks_ms()
+            tap = self._detect_tap(dyn, now)
+            if(tap):
+                dt = time.ticks_diff(now, self._last_tap_ts)
+                print("TAP dt=", dt, "taps=", self.taps)
+                if(not self.taps or time.ticks_diff(now, self._last_tap_ts) >= self._tap_cooldown_ms):
+                    self.taps = 1
+                else:
+                    self.taps += 1
+                self._last_tap_ts = now
             val = dyn - self.noise_floor_g
             if val > 0.0:
                 self._sum_g += val
@@ -107,7 +142,6 @@ class MotionTracker:
 
             if dyn >= self.event_thresh_g:
                 if not self._in_motion:
-                    now = time.ticks_ms()
                     if (
                         time.ticks_diff(now, self._last_evt_ms)
                         >= self.event_cooldown_ms
@@ -129,6 +163,17 @@ class MotionTracker:
             return 0.0
         lvl = (self._sum_g / self._samples) / self.max_g
         return 1.0 if lvl > 1.0 else lvl
+
+
+    def check_taps(self):
+        if (
+            self.taps
+            and time.ticks_diff(time.ticks_ms(), self._last_tap_ts) >= self._tap_cooldown_ms
+        ):
+            taps = self.taps
+            self.taps = 0
+            return taps
+        return 0
 
     def pop_epoch(self):
         """Return (level, counts) for the elapsed epoch and reset accumulators."""

@@ -44,7 +44,7 @@ HOLDOFF_MS = 400
 MAX_OPTICAL_SLEW = 1500
 
 # Reading interval in ms
-MPU_INTERVAL=50
+MPU_INTERVAL=20
 MPU_THRESH=0.11
 # Used for calucating mvmt level
 MPU_MAX=0.5
@@ -76,7 +76,7 @@ batch_man = BatchManager()
 net_sender = NetSender(batch_man)
 web_server = WebServer()
 mpu = MPU6050(super_max.i2c)
-motion_tracker = MotionTracker(mpu, period_ms=MPU_INTERVAL, max_g=MPU_MAX, event_thresh_g=MPU_THRESH, event_cooldown_ms=MPU_HOLDOFF)
+motion_tracker = MotionTracker(mpu, period_ms=MPU_INTERVAL, max_g=MPU_MAX, event_thresh_g=MPU_THRESH, event_cooldown_ms=MPU_HOLDOFF, tap_cooldown_ms=500, tap_debounce_ms=100)
 skin_contact = False
 
 def log_except(fn_name, e):
@@ -294,6 +294,9 @@ def main():
     loop_sleep = 100
     while True:
         do_reading()
+        taps = motion_tracker.check_taps()
+        if(taps):
+            print(f"{taps} Taps")
         # Reset net disabled if we have reached the point
         if(net_disabled_until and time.ticks_diff(net_disabled_until, time.ticks_ms()) <= 0):
             net_disabled_until = 0
