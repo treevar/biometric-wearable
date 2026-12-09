@@ -50,7 +50,7 @@ export default function ShowcaseSteps({ savedSteps }) {
             setMessage('Showcase complete')
             return
           }
-          setMessage('Counting on the watch · updates every 30 detected steps')
+          setMessage('Counting on the watch · live updates')
         }
       }
     } catch (error) {

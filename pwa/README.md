@@ -21,9 +21,10 @@ mpremote connect COM4 fs cp micro/src/test/steps_showcase.py :steps_showcase.py
 Close any serial monitor. On the Today screen choose **Start USB steps** and
 select the board's port. This pauses the normal firmware run and starts an
 80-second showcase session. Stand still for the first few seconds, then walk
-with a normal arm swing. The watch sends its total approximately every 30
-detected steps and sends any remaining count at the end. Reset the watch after
-the showcase to resume its normal startup flow.
+with a normal arm swing. The watch sends its total whenever it confirms new
+steps and sends the final count at the end. The first update in a walking bout
+can include multiple steps because the detector confirms the bout before adding
+them. Reset the watch after the showcase to resume its normal startup flow.
 
 ## Prerequisites
 

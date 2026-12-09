@@ -7,7 +7,6 @@ from stepcounter import StepCounter
 
 ADDRESS = 0x68
 IDENTITY = 0x74
-UPDATE_STEPS = 30
 DURATION_MS = 80_000
 SAMPLE_MS = 20
 
@@ -66,7 +65,7 @@ def run():
         last_sample = now
         total = counter.add_sample(ticks_diff(now, start), axis_g(raw[0], raw[1]),
                                    axis_g(raw[2], raw[3]), axis_g(raw[4], raw[5]))
-        if total - last_sent >= UPDATE_STEPS:
+        if total > last_sent:
             last_sent = total
             print('WRISTLY_STEPS UPDATE %d' % total)
     print('WRISTLY_STEPS DONE %d' % counter.total_steps)
