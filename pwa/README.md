@@ -2,6 +2,30 @@
 
 A minimal React + Vite Progressive Web App starter with automatic desktop/mobile view switching.
 
+## USB step showcase
+
+Use desktop Chrome or Edge on localhost or HTTPS with the wrist board connected
+by USB. This demo is for the board with motion sensor identity `0x74`, SDA GPIO6
+and SCL GPIO7. Counts are live session estimates. They are kept in the page
+and have no cloud or daily-history persistence.
+
+From the repository root, substitute your port for `COM4` and copy the two
+showcase files. These files leave the startup scripts in place.
+
+```powershell
+mpremote connect list
+mpremote connect COM4 fs cp micro/src/lib/stepcounter.py :stepcounter.py
+mpremote connect COM4 fs cp micro/src/test/steps_showcase.py :steps_showcase.py
+```
+
+Close any serial monitor. On the Today screen choose **Start USB steps** and
+select the board's port. This pauses the normal firmware run and starts an
+80-second showcase session. Stand still for the first few seconds, then walk
+with a normal arm swing. The watch sends its total whenever it confirms new
+steps and sends the final count at the end. The first update in a walking bout
+can include multiple steps because the detector confirms the bout before adding
+them. Reset the watch after the showcase to resume its normal startup flow.
+
 ## Prerequisites
 
 **Node.js 18+ is required**. Download and install from [nodejs.org](https://nodejs.org/) if needed.

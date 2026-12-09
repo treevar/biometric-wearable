@@ -1,4 +1,4 @@
-name: Build and deploy backend to Azure
+name: Build and deploy Wristly to Azure
 
 on:
   push:
@@ -6,6 +6,7 @@ on:
       - main
     paths:
       - "backend/**"
+      - "pwa/**"
       - ".github/workflows/main_biowear-api.yml"
   workflow_dispatch:
 
@@ -18,6 +19,22 @@ jobs:
     steps:
       - name: Get project code
         uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: pwa/package-lock.json
+
+      - name: Build PWA
+        working-directory: pwa
+        env:
+          VITE_SAME_ORIGIN_API: "true"
+        run: |
+          npm ci
+          npm run build -- --outDir ../backend/app/pwa_dist --emptyOutDir
+          cp manifest.json ../backend/app/pwa_dist/manifest.json
 
       - name: Set up Python
         uses: actions/setup-python@v5

@@ -1,8 +1,12 @@
 import { useEffect, useRef, useState } from 'react'
+import ShowcaseSteps from '../components/ShowcaseSteps.jsx'
 import './Dashboard.css'
 
 const asset = name => `/design/${name}.svg`
-const apiBaseUrl = import.meta.env.VITE_API_BASE_URL || 'https://biowear-api-ehdvaddmdgd3bxa8.canadacentral-01.azurewebsites.net'
+const sameOriginApi = import.meta.env.VITE_SAME_ORIGIN_API === 'true'
+const apiBaseUrl = sameOriginApi
+  ? ''
+  : import.meta.env.VITE_API_BASE_URL || 'https://biowear-api-ehdvaddmdgd3bxa8.canadacentral-01.azurewebsites.net'
 const liveDeviceOverride = import.meta.env.DEV ? import.meta.env.VITE_LIVE_DEVICE_ID?.trim() : ''
 const days = ['Thu', 'Fri', 'Sat', 'Sun', 'Mon', 'Tue', 'Wed']
 const sleep = [78, 82, 76, 88, 85, 80, 84]
@@ -121,11 +125,12 @@ export default function Dashboard() {
     let cancelled = false
     fetch(`${apiBaseUrl}/api/readings/latest`)
       .then(response => {
+        if (response.status === 401) throw new Error('Connect Google in Profile to see your wearable data.')
         if (!response.ok) throw new Error('Wearable data is not available yet.')
         return response.json()
       })
       .then(data => { if (!cancelled) setWearable(data) })
-      .catch(() => { if (!cancelled) setWearableError('Run the mock wearable to load current data.') })
+      .catch(error => { if (!cancelled) setWearableError(error.message) })
     return () => { cancelled = true }
   }, [])
 useEffect(() => {
@@ -267,7 +272,7 @@ useEffect(() => {
           <div className="wearable-values">
             <div><strong>{liveBpm?.heart_rate_bpm ?? (liveDeviceOverride ? null : wearable?.heart_rate_bpm) ?? '—'}</strong><span>{liveBpm ? 'Live heart rate (BPM)' : 'Heart rate (BPM)'}</span></div>
             <div><strong>{wearable?.resting_heart_rate_bpm ?? '—'}</strong><span>Resting heart<br />rate (BPM)</span></div>
-            <div><strong>{wearable?.steps != null ? Number(wearable.steps).toLocaleString() : '—'}</strong><span>Steps</span></div>
+            <ShowcaseSteps savedSteps={wearable?.steps} />
           </div>
           {!wearable && <p className="wearable-message">{wearableError || 'Loading wearable data…'}</p>}
         </section>

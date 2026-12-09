@@ -9,6 +9,7 @@ from fastapi import APIRouter, Header, HTTPException, Query, Request, status, Re
 from pydantic import BaseModel, Field
 from sqlalchemy import text
 
+from app.routes.calendar import _session_user_id
 from app.schemas.measurement_batch import MeasurementBatchV1
 
 
@@ -180,21 +181,23 @@ def _save_batch(databases, batch: MeasurementBatchV1) -> bool:
     return True
 
 
-def _load_latest_reading(databases) -> LatestReadingResponse:
+def _load_latest_reading(databases, owner_id: int | None = None) -> LatestReadingResponse:
     if databases is None:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
             detail="Database connection is not configured",
         )
 
+    owner_filter = 'WHERE d.user_id = :owner_id ' if owner_id is not None else ""
     with databases.user_data.connect() as connection:
         batch = connection.execute(
             text(
                 'SELECT b.batch_id, b.upload_timestamp, b.battery_percent, '
                 'd.device_name FROM "UploadBatch" b '
                 'JOIN "Device" d ON d.device_id = b.device_id '
-                "ORDER BY b.upload_timestamp DESC, b.batch_id DESC LIMIT 1"
-            )
+                f"{owner_filter}ORDER BY b.upload_timestamp DESC, b.batch_id DESC LIMIT 1"
+            ),
+            {"owner_id": owner_id},
         ).mappings().first()
         if batch is None:
             raise HTTPException(
@@ -293,9 +296,32 @@ def _load_heart_rate_history(databases, device_id: str, hours: int):
     )
 
 
+def _require_hosted_read_access(request: Request, device_id: str | None = None) -> int | None:
+    """For the hosted PWA, allow only the signed-in user's device readings."""
+    if not request.app.state.pwa_hosted:
+        return None
+
+    owner_id = _session_user_id(request, request.app.state.settings)
+    if device_id is not None:
+        databases = request.app.state.databases
+        if databases is None:
+            raise HTTPException(status_code=503, detail="Database connection is not configured")
+        with databases.user_data.connect() as connection:
+            owners = connection.execute(
+                text('SELECT user_id FROM "Device" WHERE device_name = :name LIMIT 2'),
+                {"name": device_id},
+            ).scalars().all()
+        if owners != [owner_id]:
+            raise HTTPException(status_code=404, detail="Wearable not found")
+    return owner_id
+
+
 @router.get("/latest", response_model=LatestReadingResponse)
 def latest_reading(request: Request) -> LatestReadingResponse:
-    return _load_latest_reading(request.app.state.databases)
+    owner_id = _require_hosted_read_access(request)
+    if owner_id is None:
+        return _load_latest_reading(request.app.state.databases)
+    return _load_latest_reading(request.app.state.databases, owner_id)
 
 
 @router.post(
@@ -344,6 +370,7 @@ def get_heart_rate_history(
     device_id: str,
     hours: Annotated[int, Query(ge=1, le=168)] = 24,
 ) -> HeartRateHistoryResponse:
+    _require_hosted_read_access(request, device_id)
     return _load_heart_rate_history(request.app.state.databases, device_id, hours)
 
 @router.get(
@@ -355,7 +382,8 @@ def get_heart_rate_history(
         }
     },
 )
-def get_live_bpm(device_id: str):
+def get_live_bpm(request: Request, device_id: str):
+    _require_hosted_read_access(request, device_id)
     current_bpm = live_bpm.get(device_id)
 
     if not current_bpm:
