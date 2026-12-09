@@ -1,7 +1,7 @@
 #!/bin/bash
 sudo apt-get update && sudo apt-get install -y git wget flex bison gperf python3 python3-pip python3-venv cmake ninja-build ccache libffi-dev libssl-dev dfu-util libusb-1.0-0
 
-git clone https://github.com/micropython/micropython.git
+git clone -b v1.29.0 https://github.com/micropython/micropython.git
 cd micropython
 make -C mpy-cross
 cd ../
