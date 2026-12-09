@@ -54,7 +54,7 @@ jobs:
           make -C micropython/ports/esp32 \
             BOARD=ESP32_GENERIC_C3 \
             CMAKE_ARGS="-DMICROPY_PY_BTREE=OFF" \
-            FROZEN_MANIFEST="manifest.py" \
+            FROZEN_MANIFEST="$(realpath manifest.py)" \
             -j$(nproc)
 
       - name: Upload firmware artifact
