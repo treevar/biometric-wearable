@@ -2,10 +2,10 @@ import net
 import network
 import _thread
 from micropyserver import MicroPyServer
-from config import netCfg
+from config import netCfg, genCfg
 import net
 
-HTML_CONFIG_PAGE = """<!DOCTYPE html>
+HTML_CONFIG_PAGE = b"""<!DOCTYPE html>
 <html>
 <head>
 <meta name="viewport" content="width=device-width,initial-scale=1">
@@ -25,7 +25,13 @@ button{background:#007BFF;color:#fff;border:0;padding:10px;width:100%;border-rad
 <button type="submit">Connect</button>
 </form>
 </body>
+<footer><p>Device ID: <span style="font-weight:bold;">{{ID}}</span></p></footer>
 </html>"""
+
+HTML_PAGE_MV = memoryview(HTML_CONFIG_PAGE)
+HTML_CONFIG_ID_POS = HTML_CONFIG_PAGE.find(b"{{ID}}")
+HTML_CONFIG_BEFORE_ID = HTML_PAGE_MV[:HTML_CONFIG_ID_POS]
+HTML_CONFIG_AFTER_ID = HTML_PAGE_MV[HTML_CONFIG_ID_POS+6:]
 
 #Used with devices captives portal checks to redir to our server
 REDIRECT_RESP = (
@@ -42,12 +48,20 @@ class WebServer:
         self.server.add_route("/submit", lambda req: self.submitHandler(req), "POST")
         self.server.add_route("*", lambda req: self.defHandler(req)) # default route for redirect to our server
         self._active = False
-    def _createResHeader(self, status:str=net.HTTP_RES_OK, contentType:str=net.HTTP_CONTENT_TEXT) -> str:
-        return "HTTP/{} {}\r\nContent-Type: {}\r\n\r\n".format(net.HTTP_VER, status, contentType)
+
+    def _createResHeader(self, status:str=net.HTTP_RES_OK, contentType:str=net.HTTP_CONTENT_TEXT, contentLength:int=0) -> str:
+        return (
+            f"HTTP/{net.HTTP_VER} {status}\r\n"
+            f"Content-Type: {contentType}\r\n"
+            f"Content-Length: {contentLength}\r\n"
+            "Connection: close\r\n\r\n"
+        )
+    
     def _startServerWithDNS(self):
         if( not net.startCaptiveDNS()):
             print("[!] Error starting DNS")
         self.server.start()
+
     def start(self):
         if(self._active): return
         try:
@@ -55,21 +69,39 @@ class WebServer:
             self._active = True
         except Exception as e:
             print(f"[!] Failed starting web server: {e}")
+
     def stop(self):
         self._active = False
         self.server.stop()
         net.dnsServer.Stop()
-    def rootHandler(self, req):
-        header = self._createResHeader(contentType=net.HTTP_CONTENT_HTML)
+
+    # For sending static content, calcs content length for you
+    def _send_static_res(self, status, content_type, data):
+        data_enc = data.encode()
+        header = self._createResHeader(status=status, contentType=content_type, contentLength=len(data_enc))
         self.server.send(header)
-        self.server.send(HTML_CONFIG_PAGE)
+        self.server.send(data_enc)
+
+    def _send_text_res(self, status=net.HTTP_RES_OK, msg="OK"):
+        self._send_static_res(status, net.HTTP_CONTENT_TEXT, msg)
+
+    def _send_bad_req(self, err_msg: str):
+        self._send_static_res(net.HTTP_RES_BAD_REQ, net.HTTP_CONTENT_TEXT, err_msg)
+
+    def rootHandler(self, req):
+        dev_id = genCfg.get("id").encode()
+        length = len(HTML_CONFIG_BEFORE_ID) + len(dev_id) + len(HTML_CONFIG_AFTER_ID)
+        header = self._createResHeader(contentType=net.HTTP_CONTENT_HTML, contentLength=length)
+        self.server.send(header)
+        self.server.send(HTML_CONFIG_BEFORE_ID)
+        self.server.send(dev_id)
+        self.server.send(HTML_CONFIG_AFTER_ID)
+
     def submitHandler(self, req: str):
         parts = req.split("\r\n\r\n") #Header and body seperated by \r\n\r\n
         body = parts[1] if len(parts) > 1 else ""
         if(len(body) == 0): #Empty body
-            header = self._createResHeader(net.HTTP_RES_BAD_REQ)
-            self.server.send(header)
-            self.server.send("No body data provided")
+            self._send_bad_req("No body data provided")
             return        
         params = {}
         for pair in body.split("&"):
@@ -78,33 +110,30 @@ class WebServer:
                 try:
                     val = net.urlDecode(val, allowedNonPrintables=None)
                 except ValueError as e:
-                    print(f"Error decoding: {e}")
+                    print(f"[!] WebServer.submitHandler() | Error decoding: {e}")
                 params[key] = val
         ssid = params.get("ssid")
         pswd = params.get("pswd")
         if(ssid == None):
-            header = self._createResHeader(net.HTTP_RES_BAD_REQ)
-            self.server.send(header)
-            self.server.send("Must provide an ssid")
+            self._send_bad_req("Must provide an SSID")
             return  
 
-        header = self._createResHeader()
-        self.server.send(header)
-        self.server.send("Trying to connect to interface...") 
+        self._send_text_res(msg="Trying to connect to interface (Connection will be lost)")
         self.server.stop() #Close connection as connecting to wifi can take a bit
         if(pswd == None): #Could be an open network
             pswd = ""
-        print(f"[*] Connecting to ssid: '{ssid}', pswd: '{pswd}'")
+        print(f"[*] WebServer.submitHandler() | Connecting to ssid: '{ssid}', pswd: '{pswd}'")
         conStat = net.connectToWifi(ssid, pswd)
         if(conStat != network.STAT_GOT_IP):
-            print("[!] Failed connecting to wifi, restarting AP")
+            print("[!] WebServer.submitHandler() | Failed connecting to wifi, restarting AP")
             net.stopSta()
             self.server.start()
         else:
             net.stopAp()
             netCfg.set("ssid", ssid, save=False)
             netCfg.set("pswd", pswd)
-            print("[+] Connected to wifi with ip: ", net.staInt.ipconfig("addr4"))
+            print("[+] WebServer.submitHandler() | Connected to wifi with ip: ", net.staInt.ipconfig("addr4"))
+
     def defHandler(self, req: str):
         self.server.send(REDIRECT_RESP)
         

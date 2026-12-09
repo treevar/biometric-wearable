@@ -94,7 +94,9 @@ class MicroPyServer(object):
     def send(self, data):
         """ Send data to client """
         if self._connect:
-            self._connect.sendall(data.encode())
+            if(isinstance(data, str)):
+                data = data.encode()
+            self._connect.sendall(data)
         else:
             pass
             #raise Exception("Can't send response, no connection instance")
