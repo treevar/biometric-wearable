@@ -1,0 +1,63 @@
+name: Build Firmware
+
+on:
+  workflow_dispatch:
+
+env:
+  MPY_VERSION: v1.29.0 # Match your local MicroPython tag/commit
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    container:
+      image: espressif/idf:v5.5
+    defaults:
+      run:
+        working-directory: micro
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Fix git safe.directory in container
+        run: git config --global --add safe.directory '*'
+
+      - name: Cache MicroPython + mpy-cross
+        id: cache-mpy
+        uses: actions/cache@v4
+        with:
+          path: micro/micropython
+          key: micropython-esp32c3-${{ env.MPY_VERSION }}
+
+      - name: Checkout MicroPython
+        if: steps.cache-mpy.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: micropython/micropython
+          ref: ${{ env.MPY_VERSION }}
+          path: micro/micropython
+
+      - name: Init MicroPython ESP32 submodules
+        if: steps.cache-mpy.outputs.cache-hit != 'true'
+        run: make -C micropython/ports/esp32 submodules
+
+      - name: Build mpy-cross
+        if: steps.cache-mpy.outputs.cache-hit != 'true'
+        run: make -C micropython/mpy-cross -j$(nproc)
+
+      - name: Build ESP32-C3 MicroPython firmware
+        run: |
+          source $IDF_PATH/export.sh
+          make -C micropython/ports/esp32 \
+            BOARD=ESP32_GENERIC_C3 \
+            CMAKE_ARGS="-DMICROPY_PY_BTREE=OFF" \
+            FROZEN_MANIFEST="manifest.py" \
+            -j$(nproc)
+
+      - name: Upload firmware artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32c3-firmware
+          path: |
+            micro/micropython/ports/esp32/build-ESP32_GENERIC_C3/firmware.bin
+            micro/THIRD_PARTY_LICENSES.txt
