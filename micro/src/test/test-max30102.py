@@ -36,22 +36,45 @@ def sample_ready(event_pin: Pin):
     global t_start
     global samples_n
     global samples
+    read_pointer = ord(sensor.get_read_pointer())
+    write_pointer = ord(sensor.get_write_pointer())
+    # Do we have new data?
+    if read_pointer != write_pointer:
+        # Calculate the number of readings we need to get from sensor
+        number_of_samples = write_pointer - read_pointer
+        if number_of_samples < 0:
+            number_of_samples += 32
+        print("before: ", number_of_samples)
+    
+    fifo_bytes = sensor.i2c_read_register(max30102.MAX30105_FIFO_DATA, 12)
 
-    fifo_bytes = sensor.i2c_read_register(max30102.MAX30105_FIFO_DATA, sensor._multi_led_read_mode)
-
+    read_pointer = ord(sensor.get_read_pointer())
+    write_pointer = ord(sensor.get_write_pointer())
+        # Calculate the number of readings we need to get from sensor
+    number_of_samples = write_pointer - read_pointer
+    if number_of_samples < 0:
+        number_of_samples += 32
+    print("After: ", number_of_samples)
+    
     # Convert the readings from bytes to integers, depending
     # on the number of active LEDs
     temp_dict = dict()
-    temp_dict["time"] = ticks_us()
+    temp_dict["time"] = ticks_ms()
+    temp_dict["red"] = sensor.fifo_bytes_to_int(fifo_bytes[0:3])
+    
+    temp_dict["ir"] = sensor.fifo_bytes_to_int(fifo_bytes[3:6])
+    
+    temp_dict["green"] = sensor.fifo_bytes_to_int(fifo_bytes[6:9])
+    temp_dict["add"] = sensor.fifo_bytes_to_int(fifo_bytes[9:12]) 
 
-    if sensor._active_leds > 0:
-        temp_dict["red"] = sensor.fifo_bytes_to_int(fifo_bytes[0:3])
+    # if number_of_samples > 0:
+    #     temp_dict["red"] = sensor.fifo_bytes_to_int(fifo_bytes[0:3])
 
-    if sensor._active_leds > 1:
-        temp_dict["ir"] = sensor.fifo_bytes_to_int(fifo_bytes[3:6])
+    # if number_of_samples > 1:
+    #     temp_dict["ir"] = sensor.fifo_bytes_to_int(fifo_bytes[3:6])
 
-    if sensor._active_leds > 2:
-        temp_dict["green"] = sensor.fifo_bytes_to_int(fifo_bytes[6:9])
+    # if number_of_samples > 2:
+    #     temp_dict["green"] = sensor.fifo_bytes_to_int(fifo_bytes[6:9])
 
     samples.append(temp_dict)
 
@@ -95,12 +118,12 @@ def main():
     
 
     # Initialize pulse-ox interrupt read pin
-    ready_pin = Pin(2, mode=Pin.IN, pull=Pin.PULL_UP)
-    ready_pin_irq = ready_pin.irq(handler=sample_ready, trigger=Pin.IRQ_FALLING)
+    ready_pin = Pin(8, mode=Pin.IN, pull=Pin.PULL_UP)
+    # ready_pin.irq(handler=sample_ready, trigger=Pin.IRQ_FALLING)
 
     # I2C software instance
     print("init i2c")
-    i2c = I2C(sda=Pin(6), scl=Pin(7), freq=1000000) 
+    i2c = I2C(sda=Pin(6), scl=Pin(7), freq=800000)
 
     print("init max30102")
     # Sensor instance
@@ -111,6 +134,7 @@ def main():
         print("Sensor not found.")
         return
     elif not (sensor.check_part_id()):
+        print(i2c.readfrom_mem(sensor.i2c_address, 0xFE, 1))
         # Check that the targeted sensor is compatible
         print("I2C device ID not corresponding to MAX30102 or MAX30105.")
         return
@@ -126,14 +150,18 @@ def main():
     # Averaged samples: 8
     # pulse width: 411
     print("Setting up sensor with default configuration.", '\n')
-    sensor.setup_sensor()
+    sensor.setup_sensor(led_mode=3)
+    sensor.enable_slot(1, max30102.SLOT_RED_LED)
+    sensor.enable_slot(2, max30102.SLOT_IR_LED)
+    sensor.enable_slot(3, max30102.SLOT_IR_LED)
+    sensor.enable_slot(4, max30102.SLOT_IR_LED)
     sensor.set_adc_range(16384)
 
     # It is also possible to tune the configuration parameters one by one.
     # Set the sample rate to 400: 400 samples/s are collected by the sensor
-    sensor.set_sample_rate(400)
+    sensor.set_sample_rate(50)
     # Set the number of samples to be averaged per each reading
-    sensor.set_fifo_average(8)
+    sensor.set_fifo_average(32)
     # Set LED brightness to a medium value
     sensor.set_active_leds_amplitude(max30102.MAX30105_PULSE_AMP_MEDIUM)
     # Enable data ready interupt pin 
@@ -163,9 +191,13 @@ def main():
 
     # light sleep wakeup event setup
     # enable_irq(iqr_state)
+    sensor.clear_fifo()
     sensor.wakeup()
 
     while ticks_diff(end_tick, ticks_us()) > 0:
+        print(ready_pin.value())
+        
+        sample_ready(ready_pin)
         sleep_ms(30)
         
             
@@ -175,30 +207,11 @@ def main():
     ir_vals = list()
     
     for target in samples:
-        print("time: %d | %d, %d" % (target['time'], target['red'], target['ir']))
-        times.append(ticks_diff(target["time"], t_start))
-        red_vals.append(target["red"])
-        ir_vals.append(target["ir"])
+        print("time: %d | %d, %d, %d, %d" % (target['time'], target['red'], target['ir'], target['green'], target['add']))
+        times.append(target['time'])
 
-    prev_time = times[0]
-    total_dt = 0
-    for i in range(1, len(times)):
-        total_dt += times[i] - prev_time
-        prev_time = times[i]
-
-    print("red")
-    # print("red, ir")
-    min_red = min(red_vals)
-    min_ir = min(ir_vals)
-    for i in range(0, len(red_vals)):
-        red_vals[i] -= min_red
-        ir_vals[i] -= min_ir
-        print(red_vals[i])
-        # print("%d, %d" % (red_vals[i], ir_vals[i]))
-    
-    avg_dt = total_dt / (len(times) - 1)
-    print("avg dt: ", avg_dt)
-    
+    for i in range(0, len(times) - 1):
+        print("Diff %d: %d" % (i, times[i+1] - times[i]))
 
 
 main()
