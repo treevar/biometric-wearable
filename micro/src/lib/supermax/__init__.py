@@ -9,6 +9,7 @@ micropython.alloc_emergency_exception_buf(128)
 
 DEF_LED_AMP = 20  # [0-255]
 LED_IR = 0
+LED_RED = 1
 
 
 class MaxReading:
@@ -56,6 +57,9 @@ class MaxReading:
         for slot in self.__slots__:
             setattr(self, slot, getattr(other, slot))
 
+    def deepcopy(self):
+        return MaxReading(self.bpm, self.instant_bpm, self.beat, self.raw_ibi_ms, self.ir_raw, self.ir_filtered, self.ir_amp, self.coasting, self.skin, self.motion, self.dyn_g)
+
     def __str__(self):
         return {"bpm":self.bpm, 
                 "instant_bpm":self.instant_bpm, 
@@ -67,6 +71,19 @@ class MaxReading:
                 "is_coasting":self.coasting,
                 "is_contact_skin":self.skin
                 }
+
+    def get_values(self):
+        return {"bpm":self.bpm, 
+                "instant_bpm":self.instant_bpm, 
+                "is_beat":self.beat, 
+                "raw_ibi_ms":self.raw_ibi_ms, 
+                "ir_raw":self.ir_raw, 
+                "ir_filtered":self.ir_filtered,
+                "ir_amp":self.ir_amp,
+                "is_coasting":self.coasting,
+                "is_contact_skin":self.skin
+                }
+    
 
 
 class SuperMax:
@@ -142,8 +159,8 @@ class SuperMax:
         self._set_led_amp(LED_IR, DEF_LED_AMP)
         self.sensor.set_pulse_amplitude_red(0)
 
-        self.sensor.i2c_set_register(max30102.MAX30105_INT_ENABLE_1, 0x80)
-        self.sensor.i2c_set_register(max30102.MAX30105_INT_ENABLE_2, 0x00)
+        self.sensor.enable_a_full()
+        self.sensor.disable_die_temp_rdy()
 
         self.sensor.clear_fifo()
         _ = self.sensor.get_int_1()
@@ -196,8 +213,7 @@ class SuperMax:
 
         self.is_setup = True
 
-        self.sensor.wakeup()
-        self._set_irq_handler()
+        self.wakeup()
 
     def _set_irq_handler(self):
         self.int_pin.irq(trigger=Pin.IRQ_FALLING, handler=self._on_gpio_irq)
@@ -211,6 +227,9 @@ class SuperMax:
         if led == LED_IR:
             self.led_amp_ir = amp
             self.sensor.set_pulse_amplitude_ir(amp)
+        elif led == LED_RED:
+            self.led_amp_red = amp
+            self.sensor.set_pulse_amplitude_red(amp)
 
     def reset(self):
         self.ppg_filter.reset()
@@ -360,6 +379,7 @@ class SuperMax:
     def _on_gpio_irq(self, pin):
         if not self._is_processing:
             try:
+                print(time.ticks_ms())
                 micropython.schedule(self._ref_process_fifo, 0)
             except RuntimeError:
                 pass
@@ -502,6 +522,12 @@ class SuperMax:
             if seq_before == seq_after:
                 return self._read_buffer, seq_after
 
+    def wakeup(self):
+        self.sensor.get_int_1() # Clearing interrupt register
+        self._set_irq_handler()
+        self.sensor.wakeup()
+
     def shutdown(self):
-        self._set_led_amp(0,0)
+        self._set_led_amp(LED_IR, 0)
+        self._set_led_amp(LED_RED, 0)
         self.sensor.shutdown()
