@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import ShowcaseSteps from '../components/ShowcaseSteps.jsx'
 import './Dashboard.css'
 
 const asset = name => `/design/${name}.svg`
@@ -267,7 +268,7 @@ useEffect(() => {
           <div className="wearable-values">
             <div><strong>{liveBpm?.heart_rate_bpm ?? (liveDeviceOverride ? null : wearable?.heart_rate_bpm) ?? '—'}</strong><span>{liveBpm ? 'Live heart rate (BPM)' : 'Heart rate (BPM)'}</span></div>
             <div><strong>{wearable?.resting_heart_rate_bpm ?? '—'}</strong><span>Resting heart<br />rate (BPM)</span></div>
-            <div><strong>{wearable?.steps != null ? Number(wearable.steps).toLocaleString() : '—'}</strong><span>Steps</span></div>
+            <ShowcaseSteps savedSteps={wearable?.steps} />
           </div>
           {!wearable && <p className="wearable-message">{wearableError || 'Loading wearable data…'}</p>}
         </section>
