@@ -39,7 +39,7 @@ jobs:
 
       - name: Init MicroPython ESP32 submodules
         if: steps.cache-mpy.outputs.cache-hit != 'true'
-        run: make -C micropython/ports/esp32 submodules
+        run: make -C micropython/ports/esp32 submodules BOARD=ESP32_GENERIC_C3
 
       - name: Build mpy-cross
         if: steps.cache-mpy.outputs.cache-hit != 'true'
