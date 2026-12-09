@@ -2,6 +2,7 @@
 BIN_LOC="bin/firmware.bin"
 source .venv/bin/activate
 
+# Files to copy directly (should not be in manifest.py)
 declare -A bare_files=(
     ["src/lib/netsender/root_cert.der"]="/root_cert.der"
     ["src/lib/bandpass/__init__.py"]="/bandpass.py"
@@ -10,6 +11,15 @@ declare -A bare_files=(
 
 WRITE_MAIN=1
 
+# Get config
+if [ -f ".env" ]; then
+    set -a
+    source .env
+    set +a
+fi
+
+# Parse args
+# nomain: Don't write main.py
 for arg in $@
 do
     if [ "$arg" = "nomain" ]; then
@@ -21,24 +31,17 @@ if [ WRITE_MAIN -eq 1 ]; then
     bare_files["src/main.py"]="/main.py"
 fi
 
-# Get config
-if [ -f ".env" ]; then
-    set -a
-    source .env
-    set +a
+if [ -z $ESP_SSID ]; then
+    read -p "Enter SSID: " ESP_SSID
 fi
-
-if [ -z $DEF_SSID ]; then
-    read -p "Enter SSID: " DEF_SSID
+if [ -z $ESP_PSWD ]; then
+    read -p "Enter pswd: " ESP_PSWD
 fi
-if [ -z $DEF_PSWD ]; then
-    read -p "Enter pswd: " DEF_PSWD
-fi
-if [ -z $DEF_ID ]; then
+if [ -z $ESP_ID ]; then
     read -p "Enter Device ID: " 
 fi
-if [ -z $DEF_AUTH_TOKEN ]; then
-    read -p "Enter auth token: " DEF_AUTH_TOKEN
+if [ -z $ESP_AUTH_TOKEN ]; then
+    read -p "Enter auth token: " ESP_AUTH_TOKEN
 fi
 
 # Flash
@@ -51,8 +54,8 @@ done
 
 # Set config
 set_cmd="from config import netCfg, genCfg; 
-netCfg.set('ssid','${DEF_SSID}',False); 
-netCfg.set('pswd','${DEF_PSWD}',False); 
-netCfg.set('srv_auth_token','${DEF_AUTH_TOKEN}');
-genCfg.set('id', '${DEF_ID}')"
+netCfg.set('ssid','${ESP_SSID}',False); 
+netCfg.set('pswd','${ESP_PSWD}',False); 
+netCfg.set('srv_auth_token','${ESP_AUTH_TOKEN}');
+genCfg.set('id', '${ESP_ID}')"
 mpremote exec "$set_cmd"
