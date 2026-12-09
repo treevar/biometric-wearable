@@ -315,8 +315,9 @@ def calendar_callback(request: Request, state: str, code: str) -> JSONResponse:
         "events": events,
         "message": "Google account and calendar connection saved.",
     }
+    pwa_url = "/" if request.app.state.pwa_hosted else settings.pwa_url
     response = (
-        RedirectResponse(f"{settings.pwa_url}?calendar=connected")
+        RedirectResponse(f"{pwa_url}?calendar=connected")
         if settings.environment == "production"
         else JSONResponse(result)
     )

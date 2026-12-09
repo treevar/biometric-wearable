@@ -1,9 +1,11 @@
 """Application factory and route registration."""
 
 from contextlib import asynccontextmanager
+from pathlib import Path
 
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.staticfiles import StaticFiles
 
 from app.config import Settings
 from app.db.database import DatabaseConnections
@@ -12,6 +14,9 @@ from app.routes.dashboard import router as dashboard_router
 from app.routes.health import router as health_router
 from app.routes.readiness import router as readiness_router
 from app.routes.readings import router as readings_router
+
+
+PWA_DIRECTORY = Path(__file__).resolve().parent / "pwa_dist"
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -51,5 +56,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     application.include_router(readings_router)
     application.include_router(calendar_router)
     application.include_router(dashboard_router)
+
+    application.state.pwa_hosted = (PWA_DIRECTORY / "index.html").is_file()
+    if application.state.pwa_hosted:
+        application.mount("/", StaticFiles(directory=PWA_DIRECTORY, html=True), name="pwa")
 
     return application
