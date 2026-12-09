@@ -114,6 +114,7 @@ class SuperMax:
         self._seq = 0
         self._is_processing = False
         self._consecutive_rejected_beats = 0
+        self._agc_done = False
 
     def setup(
         self,
@@ -209,7 +210,6 @@ class SuperMax:
         self.sample_count = 0
         self.last_beat_clock = time.ticks_ms()
         self.warmup_beats_remaining = 0
-        self._filter_seeded = False
 
         self.is_setup = True
 
@@ -238,7 +238,6 @@ class SuperMax:
         self.last_beat_clock = time.ticks_ms()
         self.warmup_beats_remaining = 0
         self._consecutive_rejected_beats = 0
-        self._filter_seeded = False
         self._prev_clamped_ir = None
 
         self.skin_present = False
@@ -276,16 +275,18 @@ class SuperMax:
         return time.ticks_diff(self._motion_until_ms, now_ms) > 0
 
     def do_agc(self, led, raw):
+        if(self._agc_done):
+            return
         led_amp = self.led_amp_ir
         if raw < self.skin_threshold:
             if led_amp != DEF_LED_AMP:
                 self._set_led_amp(led, DEF_LED_AMP)
             return
 
-        if raw < (self.target_raw_low - 30000) and led_amp < 180:
-            new_amp = min(240, led_amp + 15)
-            self._set_led_amp(led, new_amp)
-            return
+        #if raw < (self.target_raw_low - 30000) and led_amp < 180:
+        #    new_amp = min(240, led_amp + 15)
+        #    self._set_led_amp(led, new_amp)
+        #    return
 
         error = 0
         if raw < self.target_raw_low and led_amp < 240:
@@ -293,34 +294,30 @@ class SuperMax:
         elif raw > self.target_raw_high and led_amp > 15:
             error = self.target_raw_high - raw
         else:
+            self._agc_done = True
             return
 
         new_amp = min(240, max(10, int(led_amp + error * 0.0005)))
         self._set_led_amp(led, new_amp)
+        self.warmup_beats_remaining = 2
 
     def check_skin_present(self, ir_raw, cur_time):
+        ir_raw = abs(ir_raw)
         if ir_raw < self.skin_threshold:
             if self.skin_present:
                 self.skin_present = False
-                self._filter_seeded = False
                 self._prev_clamped_ir = None
+                self._agc_done = False
         else:
             if not self.skin_present:
                 self.ppg_filter.reset()
                 self.peak_detector.reset()
                 self.bpm_tracker.reset()
                 self.last_beat_clock = cur_time
-                self.warmup_beats_remaining = 0
+                self.warmup_beats_remaining = 3
                 self._consecutive_rejected_beats = 0
                 self.skin_present = True
-                self._filter_seeded = False
-                self._prev_clamped_ir = -ir_raw
-
-            if not self._filter_seeded and hasattr(
-                self.ppg_filter, "dc_estimate"
-            ):
-                self.ppg_filter.dc_estimate = float(-ir_raw)
-                self._filter_seeded = True
+                self._prev_clamped_ir = ir_raw
 
         return self.skin_present
 
@@ -379,7 +376,7 @@ class SuperMax:
     def _on_gpio_irq(self, pin):
         if not self._is_processing:
             try:
-                print(time.ticks_ms())
+                #print(time.ticks_ms())
                 micropython.schedule(self._ref_process_fifo, 0)
             except RuntimeError:
                 pass
@@ -388,6 +385,9 @@ class SuperMax:
         base = i * 6
         ir = self.sensor.fifo_bytes_to_int(raw_data[base + 3 : base + 6])
         return ir
+
+    def _ir_is_in_good_range(self, ir_raw):
+        return ir_raw > self.target_raw_low and ir_raw < self.target_raw_high
 
     def _process_fifo(self, _):
         try:
@@ -434,10 +434,13 @@ class SuperMax:
                 current_time = time.ticks_add(
                     batch_start_time, i * self.sample_period_ms
                 )
-                self.sample_count += 1
 
                 skin_ok = self.check_skin_present(ir_raw, current_time)
-
+                # Skip reading if its not in good range, agc still needs to process it
+                if(not self._ir_is_in_good_range(ir_raw)):
+                    self._prev_clamped_ir = None
+                    continue
+                self.sample_count += 1
                 if skin_ok:
                     inv_ir = -ir_raw
                     if self._prev_clamped_ir is None:
