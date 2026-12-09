@@ -220,6 +220,7 @@ def shutdown_sensors():
     super_max._rm_irq_handler()
     if(super_max.is_setup):
         super_max.reset()
+    motion_tracker.stop()
     motion_tracker.reset()
     mpu.sleep()
     print("[-] Sensors shutdown")
@@ -237,6 +238,7 @@ def wakeup():
     super_max._set_led_amp(0, DEF_LED_AMP)
     super_max.sensor.wakeup()
     mpu.awaken()
+    motion_tracker.start()
 
 # Has to be called at script end
 def safely_close():
@@ -294,9 +296,12 @@ def main():
     loop_sleep = 100
     while True:
         do_reading()
-        taps = motion_tracker.check_taps()
+        taps = motion_tracker.get_taps()
         if(taps):
             print(f"{taps} Taps")
+            if(taps == 2):
+                send_live = not send_live
+                print(f"[{"+" if send_live else "-"}] Send live flipped to {"true" if send_live else "false"}")
         # Reset net disabled if we have reached the point
         if(net_disabled_until and time.ticks_diff(net_disabled_until, time.ticks_ms()) <= 0):
             net_disabled_until = 0

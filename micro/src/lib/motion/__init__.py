@@ -24,7 +24,8 @@ class MotionTracker:
         "_tap_count",
         "_tap_jerk_g",
         "_tap_debounce_ms",
-        "_prev_dyn"
+        "_prev_dyn",
+        "_stored_taps"
     )
 
     def __init__(
@@ -35,8 +36,8 @@ class MotionTracker:
         noise_floor_g=0.03,
         event_thresh_g=0.11,
         event_cooldown_ms=400,
-        tap_jerk_g=0.75,
-        tap_debounce_ms=100,
+        tap_jerk_g=0.7,
+        tap_debounce_ms=70,
         tap_cooldown_ms=500
     ):
         """
@@ -72,6 +73,7 @@ class MotionTracker:
         self._tap_jerk_g = tap_jerk_g
         self._tap_debounce_ms = tap_debounce_ms
         self._prev_dyn = 0.0
+        self._stored_taps = 0
 
     def start(self, timer_id=0):
         """Start background polling via hardware timer + micropython.schedule."""
@@ -120,6 +122,9 @@ class MotionTracker:
                 else:
                     self._tap_count = 1
                 self._last_tap_ms = now
+            if not self._stored_taps and self._tap_count and time.ticks_diff(time.ticks_ms(), self._last_tap_ms) > self._tap_window_ms:
+                self._stored_taps = self._tap_count
+                self._tap_count = 0
 
     def get_taps(self):
         if self._tap_count and time.ticks_diff(time.ticks_ms(), self._last_tap_ms) > self._tap_window_ms:
