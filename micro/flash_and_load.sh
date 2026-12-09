@@ -6,8 +6,20 @@ declare -A bare_files=(
     ["src/lib/netsender/root_cert.der"]="/root_cert.der"
     ["src/lib/bandpass/__init__.py"]="/bandpass.py"
     ["src/test/test-full.py"]="/full_script.py"
-    ["src/main.py"]="/main.py"
 )
+
+WRITE_MAIN=1
+
+for arg in $@
+do
+    if [ "$arg" = "nomain" ]; then
+        WRITE_MAIN=0
+    fi
+done
+
+if [ WRITE_MAIN -eq 1 ]; then
+    bare_files["src/main.py"]="/main.py"
+fi
 
 # Get config
 if [ -f ".env" ]; then
