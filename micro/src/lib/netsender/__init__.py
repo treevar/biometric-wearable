@@ -12,7 +12,7 @@ HEALTH_CHECK_PERIOD = 60000  # ms between health checks
 EP_HEALTH = "/health/ready"
 EP_BATCH = "/api/readings/batches"
 EP_LIVE_BPM = "/api/readings/live_bpm"
-EP_LIVE_STEPS = "FILL_THIS"
+EP_LIVE_STEPS = "/api/readings/steps"
 
 # DigiCert Global Root G2 Cert
 # Exipres Fri, 15 Jan 2038 12:00:00 GMT

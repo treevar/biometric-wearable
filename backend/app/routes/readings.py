@@ -43,6 +43,9 @@ class LiveBPMResponse(BaseModel):
     heart_rate_bpm: int
     recorded_at: datetime
 
+class LiveStepsUpload(BaseModel):
+    device_id: str
+    steps: int
 
 class HeartRateHistoryResponse(BaseModel):
     device_id: str
@@ -403,3 +406,33 @@ def get_live_bpm(request: Request, device_id: str):
         return Response(status_code=status.HTTP_204_NO_CONTENT)
 
     return current_bpm
+
+step_counts = {}
+
+@router.post(
+    "/steps",
+    status_code=status.HTTP_202_ACCEPTED
+)
+def recv_steps(request: Request, data: LiveStepsUpload, authorization: Annotated[str | None, Header()] = None):
+    _require_device_access(
+        request.app.state.databases,
+        data.device_id,
+        authorization,
+    )
+    step_counts[data.device_id] = data.steps
+    return Response(status_code=status.HTTP_202_ACCEPTED)
+
+@router.get(
+    "/steps",
+    responses={
+        status.HTTP_204_NO_CONTENT: {
+            "description": "Device has no step data"
+        }
+    },
+)
+def get_steps(request: Request, device_id: str):
+    _require_hosted_read_access(request, device_id)
+    steps = step_counts[device_id]
+    if(steps == None):
+        return Response(status_code=status.HTTP_204_NO_CONTENT)
+    return steps
