@@ -18,12 +18,15 @@ class StepCounter:
         self._warmup = 0
 
     def add_sample(self, timestamp_ms, x_g, y_g, z_g):
+        magnitude = sqrt(x_g*x_g + y_g*y_g + z_g*z_g)
+        return self.add_sample_mag(timestamp_ms, magnitude)
+
+    def add_sample_mag(self, timestamp_ms, magnitude):
         dt = 0 if self._last_time is None else timestamp_ms - self._last_time
         self._last_time = timestamp_ms
         if dt > 250:
             self._reset_signal()
             dt = 0
-        magnitude = sqrt(x_g*x_g + y_g*y_g + z_g*z_g)
         if self._gravity is None:
             self._gravity = magnitude
             return self.total_steps

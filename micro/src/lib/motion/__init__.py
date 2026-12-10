@@ -1,6 +1,7 @@
 import time
 import micropython
 from machine import Timer
+from stepcounter import StepCounter
 
 class MotionTracker:
     __slots__ = (
@@ -25,7 +26,8 @@ class MotionTracker:
         "_tap_jerk_g",
         "_tap_debounce_ms",
         "_prev_dyn",
-        "_stored_taps"
+        "_stored_taps",
+        "_step_counter"
     )
 
     def __init__(
@@ -74,6 +76,7 @@ class MotionTracker:
         self._tap_debounce_ms = tap_debounce_ms
         self._prev_dyn = 0.0
         self._stored_taps = 0
+        self._step_counter = StepCounter()
 
     def start(self, timer_id=0):
         """Start background polling via hardware timer + micropython.schedule."""
@@ -98,6 +101,7 @@ class MotionTracker:
         self._sum_g = 0.0
         self._samples = 0
         self._in_motion = False
+        self._step_counter._reset_signal()
         self._last_evt_ms = time.ticks_add(
             time.ticks_ms(), -self.event_cooldown_ms
         )
@@ -133,6 +137,9 @@ class MotionTracker:
             return count
         return 0
 
+    def get_steps(self):
+        return self._step_counter.total_steps
+
     def sample(self, _=0):
         """Read IMU once and update epoch accumulators."""
         try:
@@ -141,6 +148,7 @@ class MotionTracker:
             self.dyn_g = dyn
             now = time.ticks_ms()
             self._update_taps(dyn, now)
+            self._step_counter.add_sample_mag(now, mag)
             val = dyn - self.noise_floor_g
             if val > 0.0:
                 self._sum_g += val

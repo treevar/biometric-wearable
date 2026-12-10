@@ -76,7 +76,7 @@ batch_man = BatchManager()
 net_sender = NetSender(batch_man)
 web_server = WebServer()
 mpu = MPU6050(super_max.i2c)
-motion_tracker = MotionTracker(mpu, period_ms=MPU_INTERVAL, max_g=MPU_MAX, event_thresh_g=MPU_THRESH, event_cooldown_ms=MPU_HOLDOFF, tap_cooldown_ms=500, tap_debounce_ms=100)
+motion_tracker = MotionTracker(mpu, period_ms=MPU_INTERVAL, max_g=MPU_MAX, event_thresh_g=MPU_THRESH, event_cooldown_ms=MPU_HOLDOFF, tap_cooldown_ms=500, tap_debounce_ms=100, tap_jerk_g=0.6)
 skin_contact = False
 
 def log_except(fn_name, e):
@@ -287,6 +287,8 @@ def main():
                     MAX_OPTICAL_SLEW)
     super_max.attach_imu(motion_tracker)
     motion_tracker.start()
+    mpu.set_accel_range(8)
+    mpu.i2c.writeto_mem(0x68, 0x1D, b'\x04')
 
     start_time = time.ticks_ms() # Start time of current cycle
     last_live_send_ts = start_time
@@ -294,14 +296,20 @@ def main():
 
 
     loop_sleep = 100
+    last_steps = 0
     while True:
         do_reading()
         taps = motion_tracker.get_taps()
+        steps = motion_tracker.get_steps()
         if(taps):
             print(f"{taps} Taps")
-            if(taps == 2):
-                send_live = not send_live
-                print(f"[{"+" if send_live else "-"}] Send live flipped to {"true" if send_live else "false"}")
+            #if(taps == 2):
+            #    send_live = not send_live
+            #    print(f"[{"+" if send_live else "-"}] Send live flipped to {"true" if send_live else "false"}")
+        if(steps != last_steps):
+            last_steps = steps
+            print("Steps: ", steps)
+
         # Reset net disabled if we have reached the point
         if(net_disabled_until and time.ticks_diff(net_disabled_until, time.ticks_ms()) <= 0):
             net_disabled_until = 0
