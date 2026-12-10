@@ -38,7 +38,7 @@ if [ -z $ESP_PSWD ]; then
     read -p "Enter pswd: " ESP_PSWD
 fi
 if [ -z $ESP_ID ]; then
-    read -p "Enter Device ID: " 
+    read -p "Enter Device ID: " ESP_ID
 fi
 if [ -z $ESP_AUTH_TOKEN ]; then
     read -p "Enter auth token: " ESP_AUTH_TOKEN
