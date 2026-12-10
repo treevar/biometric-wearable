@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DEMO_DURATION_MS, demoSnapshot, recordUpdate } from './demoRecording.js'
+import { checkDemoConnection, OFFLINE_MESSAGE } from './demoConnection.js'
 
 function readRecording(key) {
   if (!key) return null
@@ -25,16 +26,40 @@ const metrics = [
   { key: 'steps', label: 'Steps' },
 ]
 
-export default function DemoRecording({ wearable, liveBpm, hidden }) {
+export default function DemoRecording({ wearable, liveBpm, apiBaseUrl, hidden, wearableError }) {
   const storageKey = wearable?.device_id ? 'wristly-demo:' + wearable.device_id : null
   const [recording, setRecording] = useState(() => readRecording(storageKey))
   const [now, setNow] = useState(Date.now)
   const [saveFailed, setSaveFailed] = useState(false)
+  const [checking, setChecking] = useState('')
+  const [connectionError, setConnectionError] = useState('')
+  const [offline, setOffline] = useState(() => navigator.onLine === false)
+  const connectionCheck = useRef(null)
   const remaining = recording ? Math.max(0, recording.startedAt + DEMO_DURATION_MS - now) : DEMO_DURATION_MS
   const active = Boolean(recording && remaining > 0)
   const samples = recording?.samples ?? []
   const latest = samples.at(-1)
   const displayed = active ? latest ?? recording.baseline : latest
+
+  useEffect(() => {
+    function updateConnection() {
+      const isOffline = navigator.onLine === false
+      setOffline(isOffline)
+      if (!isOffline) setConnectionError(error => error === OFFLINE_MESSAGE ? '' : error)
+      if (isOffline && connectionCheck.current) {
+        connectionCheck.current.abort()
+        connectionCheck.current = null
+        setChecking('')
+      }
+    }
+    window.addEventListener('online', updateConnection)
+    window.addEventListener('offline', updateConnection)
+    return () => {
+      window.removeEventListener('online', updateConnection)
+      window.removeEventListener('offline', updateConnection)
+      connectionCheck.current?.abort()
+    }
+  }, [])
 
   useEffect(() => {
     if (!active) return
@@ -59,16 +84,40 @@ export default function DemoRecording({ wearable, liveBpm, hidden }) {
     }
   }, [recording, storageKey])
 
-  function start() {
-    const startedAt = Date.now()
-    setNow(startedAt)
-    setRecording({ startedAt, baseline: demoSnapshot(wearable, liveBpm), samples: [] })
+  async function start() {
+    if (connectionCheck.current || active || !storageKey) return
+    setConnectionError('')
+    const check = new AbortController()
+    connectionCheck.current = check
+    setChecking('Checking your connection…')
+    try {
+      const ready = await checkDemoConnection(apiBaseUrl, check.signal, () => {
+        setChecking('Waiting for a new watch reading before starting…')
+      })
+      if (check.signal.aborted) return
+      if (ready.deviceId !== wearable.device_id) {
+        throw new Error('The connected watch changed. Start the demo again.')
+      }
+      const startedAt = Date.now()
+      setNow(startedAt)
+      setRecording({ startedAt, baseline: ready.snapshot, samples: [] })
+    } catch (error) {
+      if (!check.signal.aborted) setConnectionError(error.message)
+    } finally {
+      if (connectionCheck.current === check) {
+        connectionCheck.current = null
+        setChecking('')
+      }
+    }
   }
 
   let status = 'Record two minutes of wearable data.'
-  if (!storageKey) status = 'Connect your wearable to start a demo.'
+  if (!storageKey) status = wearableError || 'Checking for your wearable…'
   if (active) status = samples.length ? 'Recording · Keep Wristly open' : 'Recording · Waiting for new wearable data'
   if (recording && !active) status = samples.length ? 'Recording complete' : 'Recording complete · No new readings received'
+  if (checking) status = checking
+  if (connectionError) status = connectionError
+  if (offline) status = OFFLINE_MESSAGE
 
   return (
     <section className="demo-card panel" aria-labelledby="demo-title" hidden={hidden}>
@@ -106,8 +155,8 @@ export default function DemoRecording({ wearable, liveBpm, hidden }) {
         </details>
       )}
       {saveFailed && <p role="status">Browser storage is unavailable. Keep this page open to view the recording.</p>}
-      <button type="button" className="primary-button" onClick={start} disabled={!storageKey || active}>
-        {active ? 'Recording…' : 'Start demo'}
+      <button type="button" className="primary-button" onClick={start} disabled={!storageKey || active || Boolean(checking) || offline}>
+        {active ? 'Recording…' : checking ? 'Checking connection…' : 'Start demo'}
       </button>
       {recording && !active && !saveFailed && <p>Starting a new demo replaces this recording.</p>}
     </section>

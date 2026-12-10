@@ -21,6 +21,7 @@ export function recordUpdate(recording, snapshot, now) {
   if (elapsed < 0 || elapsed >= DEMO_DURATION_MS) return recording
 
   const previous = recording.samples.at(-1) ?? recording.baseline
+  if (snapshot.uploadAt < previous.uploadAt) return recording
   const newUpload = snapshot.uploadAt > previous.uploadAt
   const newHeartRate = snapshot.liveAt >= recording.startedAt && snapshot.liveAt > previous.liveAt
   const newSteps = snapshot.steps != null && snapshot.steps !== previous.steps

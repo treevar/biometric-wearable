@@ -316,6 +316,8 @@ useEffect(() => {
           key={wearable?.device_id ?? ''}
           wearable={wearable}
           liveBpm={liveBpm?.deviceId === wearable?.device_id ? liveBpm : null}
+          apiBaseUrl={apiBaseUrl}
+          wearableError={wearableError}
           hidden={!viewingToday || activeTab === 'Trends'}
         />
       </main>
