@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import DemoRecording from '../components/DemoRecording.jsx'
+import { demoSnapshot } from '../components/demoRecording.js'
 import ShowcaseSteps from '../components/ShowcaseSteps.jsx'
 import './Dashboard.css'
 
@@ -108,6 +109,7 @@ export default function Dashboard() {
   const [storageError, setStorageError] = useState('')
   const [wearable, setWearable] = useState(null)
   const [liveBpm, setLiveBpm] = useState(null)
+  const [readingsCheckedAt, setReadingsCheckedAt] = useState(Date.now)
   const [heartRateHistory, setHeartRateHistory] = useState([])
   const [heartRateHistoryError, setHeartRateHistoryError] = useState('')
   const [heartRateHistoryLoading, setHeartRateHistoryLoading] = useState(true)
@@ -148,6 +150,7 @@ export default function Dashboard() {
         if (!request.signal.aborted) setWearableError(error.message)
       } finally {
         loading = false
+        if (!request.signal.aborted) setReadingsCheckedAt(Date.now())
       }
     }
 
@@ -186,6 +189,8 @@ useEffect(() => {
       if (!cancelled) setLiveBpm({ ...data, deviceId })
     } catch {
       if (!cancelled) setLiveBpm(null)
+    } finally {
+      if (!cancelled) setReadingsCheckedAt(Date.now())
     }
   }
 
@@ -259,6 +264,8 @@ useEffect(() => {
   const selectedKey = dateKey(selectedDate)
   const viewingToday = selectedKey === dateKey(new Date())
   const dayLabel = viewingToday ? 'Today' : selectedDate.toLocaleDateString([], { month: 'short', day: 'numeric' })
+  const displayedLiveBpm = liveBpm?.deviceId === (liveDeviceOverride || wearable?.device_id) ? liveBpm : null
+  const pulse = demoSnapshot(liveDeviceOverride ? null : wearable, displayedLiveBpm, readingsCheckedAt)
   const todaySchedule = [
     ...calendarEvents.filter(event => event.start && dateKey(event.start) === selectedKey).map(event => ({ ...event, level: eventLoadLevel(event.name) })),
     ...activities.filter(activity => activity.date === selectedKey).map(activity => ({ name: `${activity.type} · ${activity.minutes} min`, start: `${activity.date}T12:00:00`, manual: true, level: activity.load || 'moderate' })),
@@ -295,11 +302,12 @@ useEffect(() => {
         <section className="wearable-card panel" aria-live="polite">
           <h2>Latest wearable data</h2>
           <div className="wearable-values">
-            <div><strong>{liveBpm?.heart_rate_bpm ?? (liveDeviceOverride ? null : wearable?.heart_rate_bpm) ?? '—'}</strong><span>{liveBpm ? 'Live heart rate (BPM)' : 'Heart rate (BPM)'}</span></div>
-            <div><strong>{wearable?.resting_heart_rate_bpm ?? '—'}</strong><span>Estimated resting<br />heart rate (BPM)</span></div>
+            <div><strong>{pulse.heartRate ?? '—'}</strong><span>{pulse.liveHeartRate ? 'Live heart rate (BPM)' : 'Heart rate (BPM)'}</span></div>
+            <div><strong>{wearable?.resting_heart_rate_bpm ?? '—'}</strong><span>Estimated resting<br />heart rate (BPM)</span>{wearable?.resting_heart_rate_bpm != null && <span>24-hour estimate</span>}</div>
             <ShowcaseSteps savedSteps={wearable?.steps} />
           </div>
           {!wearable && <p className="wearable-message">{wearableError || 'Loading wearable data…'}</p>}
+          {wearable && pulse.heartRate == null && <p className="wearable-message">No recent heart-rate reading. Keep the sensor snug and still.</p>}
         </section>
         <section className="schedule-card panel" aria-live="polite">
           <div className="schedule-heading"><h2>{viewingToday ? "Today's schedule" : `${dayLabel} schedule`}</h2><p>Mental load by activity</p></div>

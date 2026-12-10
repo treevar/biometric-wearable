@@ -39,7 +39,8 @@ export default function DemoRecording({ wearable, liveBpm, apiBaseUrl, hidden, w
   const active = Boolean(recording && remaining > 0)
   const samples = recording?.samples ?? []
   const latest = samples.at(-1)
-  const displayed = active ? latest ?? recording.baseline : latest
+  const current = active ? latest ?? recording.baseline : latest
+  const pulse = active && !(current.heartExpiresAt > now) ? null : current?.heartRate
 
   useEffect(() => {
     function updateConnection() {
@@ -128,16 +129,17 @@ export default function DemoRecording({ wearable, liveBpm, apiBaseUrl, hidden, w
         </div>
         {recording && <span className="demo-timer" role="timer" aria-label="Time remaining">{formatTime(Math.ceil(remaining / 1000))}</span>}
       </div>
-      {displayed && (
+      {current && (
         <div className="wearable-values demo-values" aria-label={active ? 'Latest demo values' : 'Final recorded values'}>
           {metrics.map(({ key, label, unit }) => (
             <div key={key}>
-              <strong>{displayed[key]?.toLocaleString() ?? '—'}</strong>
+              <strong>{(key === 'heartRate' ? pulse : current[key])?.toLocaleString() ?? '—'}</strong>
               <span>{label}{unit && ' (' + unit + ')'}</span>
             </div>
           ))}
         </div>
       )}
+      {active && pulse == null && <p>No recent heart-rate reading. Keep the sensor snug and still.</p>}
       {samples.length > 0 && (
         <details className="demo-history">
           <summary>Recorded updates ({samples.length})</summary>
