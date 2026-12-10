@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import DemoRecording from '../components/DemoRecording.jsx'
 import ShowcaseSteps from '../components/ShowcaseSteps.jsx'
 import './Dashboard.css'
 
@@ -182,7 +183,7 @@ useEffect(() => {
       }
 
       const data = await response.json()
-      setLiveBpm(data)
+      if (!cancelled) setLiveBpm({ ...data, deviceId })
     } catch {
       if (!cancelled) setLiveBpm(null)
     }
@@ -311,6 +312,12 @@ useEffect(() => {
           {!viewingToday && <p className="sample-note">Showing loaded calendar events. Earlier events may be unavailable.</p>}
         </section>
         </> : <div className="trends-page"><h1>Trends</h1><HeartRateChart readings={heartRateHistory} loading={heartRateHistoryLoading} error={heartRateHistoryError} /><WeeklyChart metric={metric} setMetric={setMetric} /><p className="local-note">Heart rate uses saved sensor readings. Sleep and fatigue scores are examples until their algorithms are connected.</p></div>}
+        <DemoRecording
+          key={wearable?.device_id ?? ''}
+          wearable={wearable}
+          liveBpm={liveBpm?.deviceId === wearable?.device_id ? liveBpm : null}
+          hidden={!viewingToday || activeTab === 'Trends'}
+        />
       </main>
     </div>
     <button className="add-activity" ref={addButton} aria-label="Add activity manually" onClick={() => { setStorageError(''); setModal('Activity') }}><img src={asset('imgFrame8')} alt="" /></button>
