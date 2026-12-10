@@ -3,6 +3,7 @@
 import hashlib
 import secrets
 from datetime import datetime, timedelta, timezone
+from threading import Lock
 from typing import Annotated
 
 from fastapi import APIRouter, Header, HTTPException, Query, Request, status, Response
@@ -17,6 +18,9 @@ router = APIRouter(
     prefix="/api/readings",
     tags=["readings"],
 )
+
+step_counts: dict[str, tuple[datetime, int]] = {}
+step_counts_lock = Lock()
 
 
 class UploadResponse(BaseModel):
@@ -33,6 +37,8 @@ class LatestReadingResponse(BaseModel):
     movement_level: float | None
     movement_count: int | None
     movement_timestamp: datetime | None
+    resting_heart_rate_bpm: int | None = None
+    steps: int | None = None
 
 class LiveBPMUpload(BaseModel):
     device_id: str
@@ -45,7 +51,7 @@ class LiveBPMResponse(BaseModel):
 
 class LiveStepsUpload(BaseModel):
     device_id: str
-    steps: int
+    steps: int = Field(ge=0)
 
 class HeartRateHistoryResponse(BaseModel):
     device_id: str
@@ -184,6 +190,38 @@ def _save_batch(databases, batch: MeasurementBatchV1) -> bool:
     return True
 
 
+def _resting_heart_rate(connection, device_id: int) -> int | None:
+    """Estimate resting BPM from at least three good readings in quiet batches."""
+    return connection.execute(
+        text(
+            'SELECT round(percentile_cont(0.5) WITHIN GROUP '
+            '(ORDER BY h.heart_rate_bpm)::numeric)::int '
+            'FROM "HeartReading" h JOIN "UploadBatch" b USING (batch_id) '
+            "WHERE b.device_id = :device_id "
+            "AND h.timestamp >= (now() AT TIME ZONE 'UTC') - interval '24 hours' "
+            "AND h.quality_score >= 0.8 "
+            'AND EXISTS (SELECT 1 FROM "MovementSummary" m WHERE m.batch_id = h.batch_id) '
+            'AND NOT EXISTS (SELECT 1 FROM "MovementSummary" m '
+            'WHERE m.batch_id = h.batch_id AND (m.movement_count IS DISTINCT FROM 0 '
+            'OR m.movement_level IS NULL OR m.movement_level > 0.10)) '
+            "HAVING count(*) >= 3"
+        ),
+        {"device_id": device_id},
+    ).scalar_one_or_none()
+
+
+def _remember_steps(device_id: str, steps: int, recorded_at: datetime) -> None:
+    with step_counts_lock:
+        current = step_counts.get(device_id)
+        if current is None or recorded_at >= current[0]:
+            step_counts[device_id] = (recorded_at, steps)
+
+
+def _latest_steps(device_id: str) -> int | None:
+    current = step_counts.get(device_id)
+    return current[1] if current is not None else None
+
+
 def _load_latest_reading(databases, owner_id: int | None = None) -> LatestReadingResponse:
     if databases is None:
         raise HTTPException(
@@ -195,7 +233,7 @@ def _load_latest_reading(databases, owner_id: int | None = None) -> LatestReadin
     with databases.user_data.connect() as connection:
         batch = connection.execute(
             text(
-                'SELECT b.batch_id, b.upload_timestamp, b.battery_percent, '
+                'SELECT b.batch_id, b.device_id, b.upload_timestamp, b.battery_percent, '
                 'd.device_name FROM "UploadBatch" b '
                 'JOIN "Device" d ON d.device_id = b.device_id '
                 f"{owner_filter}ORDER BY b.upload_timestamp DESC, b.batch_id DESC LIMIT 1"
@@ -210,12 +248,13 @@ def _load_latest_reading(databases, owner_id: int | None = None) -> LatestReadin
 
         heart = connection.execute(
             text(
-                'SELECT heart_rate_bpm, timestamp FROM "HeartReading" '
-                "WHERE batch_id = :batch_id "
-                "ORDER BY timestamp DESC, heart_reading_id DESC LIMIT 1"
+                'SELECT h.heart_rate_bpm, h.timestamp FROM "HeartReading" h '
+                'JOIN "UploadBatch" b USING (batch_id) WHERE b.device_id = :device_id '
+                "ORDER BY h.timestamp DESC, h.heart_reading_id DESC LIMIT 1"
             ),
-            {"batch_id": batch["batch_id"]},
+            {"device_id": batch["device_id"]},
         ).mappings().first()
+        resting_bpm = _resting_heart_rate(connection, batch["device_id"])
         movement = connection.execute(
             text(
                 'SELECT movement_level, movement_count, timestamp '
@@ -234,6 +273,8 @@ def _load_latest_reading(databases, owner_id: int | None = None) -> LatestReadin
         movement_level=float(movement["movement_level"]) if movement else None,
         movement_count=movement["movement_count"] if movement else None,
         movement_timestamp=movement["timestamp"] if movement else None,
+        resting_heart_rate_bpm=resting_bpm,
+        steps=_latest_steps(batch["device_name"]),
     )
 
 
@@ -343,6 +384,8 @@ def upload_batch(
         authorization,
     )
     was_saved = _save_batch(request.app.state.databases, batch)
+    if batch.steps is not None:
+        _remember_steps(batch.device_id, batch.steps, batch.recorded_at)
     return UploadResponse(
         status="accepted" if was_saved else "duplicate",
         batch_id=batch.batch_id,
@@ -407,8 +450,6 @@ def get_live_bpm(request: Request, device_id: str):
 
     return current_bpm
 
-step_counts = {}
-
 @router.post(
     "/steps",
     status_code=status.HTTP_202_ACCEPTED
@@ -419,7 +460,7 @@ def recv_steps(request: Request, data: LiveStepsUpload, authorization: Annotated
         data.device_id,
         authorization,
     )
-    step_counts[data.device_id] = data.steps
+    _remember_steps(data.device_id, data.steps, datetime.now(timezone.utc))
     return Response(status_code=status.HTTP_202_ACCEPTED)
 
 @router.get(
@@ -432,7 +473,7 @@ def recv_steps(request: Request, data: LiveStepsUpload, authorization: Annotated
 )
 def get_steps(request: Request, device_id: str):
     _require_hosted_read_access(request, device_id)
-    steps = step_counts[device_id]
-    if(steps == None):
+    steps = _latest_steps(device_id)
+    if steps is None:
         return Response(status_code=status.HTTP_204_NO_CONTENT)
     return steps

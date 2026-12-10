@@ -319,7 +319,7 @@ def main():
             lvl, cnt = motion_tracker.pop_epoch()
             batch_man.add_imu_record(lvl, cnt, 1)
             send_batch_start = time.ticks_ms() # Time when we req to send batch. Is used to calucate how long to sleep for
-            batch_name = batch_man.commit_batch()
+            batch_name = batch_man.commit_batch(steps=motion_tracker.get_steps())
             has_data = batch_man.has_saved_data() or batch_name != None
             if(has_data):
                 if(batch_name):

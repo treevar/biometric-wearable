@@ -122,16 +122,40 @@ export default function Dashboard() {
     if (!modal && dialog.current.open) dialog.current.close()
   }, [modal])
   useEffect(() => {
-    let cancelled = false
-    fetch(`${apiBaseUrl}/api/readings/latest`)
-      .then(response => {
-        if (response.status === 401) throw new Error('Connect Google in Profile to see your wearable data.')
+    const request = new AbortController()
+    let loading = false
+
+    async function loadLatestReading() {
+      if (loading) return
+      loading = true
+      try {
+        const response = await fetch(`${apiBaseUrl}/api/readings/latest`, {
+          signal: request.signal,
+          cache: 'no-store',
+        })
+        if (response.status === 401) {
+          setWearable(null)
+          throw new Error('Connect Google in Profile to see your wearable data.')
+        }
         if (!response.ok) throw new Error('Wearable data is not available yet.')
-        return response.json()
-      })
-      .then(data => { if (!cancelled) setWearable(data) })
-      .catch(error => { if (!cancelled) setWearableError(error.message) })
-    return () => { cancelled = true }
+        const data = await response.json()
+        if (!request.signal.aborted) {
+          setWearable(data)
+          setWearableError('')
+        }
+      } catch (error) {
+        if (!request.signal.aborted) setWearableError(error.message)
+      } finally {
+        loading = false
+      }
+    }
+
+    loadLatestReading()
+    const latestInterval = setInterval(loadLatestReading, 15000)
+    return () => {
+      request.abort()
+      clearInterval(latestInterval)
+    }
   }, [])
 useEffect(() => {
   const deviceId = liveDeviceOverride || wearable?.device_id
@@ -271,7 +295,7 @@ useEffect(() => {
           <h2>Latest wearable data</h2>
           <div className="wearable-values">
             <div><strong>{liveBpm?.heart_rate_bpm ?? (liveDeviceOverride ? null : wearable?.heart_rate_bpm) ?? '—'}</strong><span>{liveBpm ? 'Live heart rate (BPM)' : 'Heart rate (BPM)'}</span></div>
-            <div><strong>{wearable?.resting_heart_rate_bpm ?? '—'}</strong><span>Resting heart<br />rate (BPM)</span></div>
+            <div><strong>{wearable?.resting_heart_rate_bpm ?? '—'}</strong><span>Estimated resting<br />heart rate (BPM)</span></div>
             <ShowcaseSteps savedSteps={wearable?.steps} />
           </div>
           {!wearable && <p className="wearable-message">{wearableError || 'Loading wearable data…'}</p>}

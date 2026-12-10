@@ -116,6 +116,32 @@ def test_retried_batch_is_reported_as_duplicate(require_device_access, save_batc
     }
 
 
+@patch("app.routes.readings._save_batch", return_value=True)
+@patch("app.routes.readings._require_device_access")
+def test_steps_from_a_batch_are_available_for_the_same_device(require_access, save_batch):
+    application = create_app(Settings(_env_file=None))
+    batch = {
+        "schema_version": "1.0",
+        "device_id": "steps-demo-test",
+        "batch_id": "current",
+        "recorded_at": "2026-12-10T12:00:00Z",
+        "steps": 18,
+        "movement_summaries": [{
+            "offset_ms": 60_000,
+            "movement_level": 0.12,
+            "movement_count": 5,
+        }],
+    }
+
+    with TestClient(application) as client:
+        assert client.get("/api/readings/steps?device_id=steps-demo-test").status_code == 204
+        assert client.post("/api/readings/batches", json=batch).status_code == 202
+        older = dict(batch, batch_id="older", steps=5, recorded_at="2026-12-10T11:59:00Z")
+        assert client.post("/api/readings/batches", json=older).status_code == 202
+        assert client.get("/api/readings/steps?device_id=steps-demo-test").json() == 18
+        assert client.get("/api/readings/steps?device_id=another-device").status_code == 204
+
+
 def test_registered_device_token_is_accepted():
     result = MagicMock()
     result.scalar_one_or_none.return_value = _token_hash("test-device-secret")

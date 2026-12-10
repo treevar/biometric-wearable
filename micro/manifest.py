@@ -13,5 +13,6 @@ package("peakdetector", base_path="src/lib")
 package("motion", base_path="src/lib")
 
 module("net.py", base_path="src/lib")
+module("stepcounter.py", base_path="src/lib")
 module("util.py", base_path="src/lib")
 module("typing.py", base_path="src/lib")
