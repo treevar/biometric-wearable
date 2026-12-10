@@ -21,7 +21,7 @@ function formatTime(seconds) {
 }
 
 const metrics = [
-  { key: 'heartRate', label: 'Heart rate', unit: 'BPM' },
+  { key: 'heartRate', label: 'Live heart rate', unit: 'BPM' },
   { key: 'restingHeartRate', label: 'Est. resting heart rate', unit: 'BPM' },
   { key: 'steps', label: 'Steps' },
 ]
@@ -40,7 +40,8 @@ export default function DemoRecording({ wearable, liveBpm, apiBaseUrl, hidden, w
   const samples = recording?.samples ?? []
   const latest = samples.at(-1)
   const current = active ? latest ?? recording.baseline : latest
-  const pulse = active && !(current.heartExpiresAt > now) ? null : current?.heartRate
+  const savedLivePulse = current?.liveHeartRate !== false && current?.heartExpiresAt > now ? current.heartRate : null
+  const pulse = active ? demoSnapshot(wearable, liveBpm, now).heartRate ?? savedLivePulse : current?.heartRate
 
   useEffect(() => {
     function updateConnection() {
@@ -101,7 +102,7 @@ export default function DemoRecording({ wearable, liveBpm, apiBaseUrl, hidden, w
       }
       const startedAt = Date.now()
       setNow(startedAt)
-      setRecording({ startedAt, baseline: ready.snapshot, samples: [] })
+      setRecording({ startedAt, liveBpmOnly: true, baseline: ready.snapshot, samples: [] })
     } catch (error) {
       if (!check.signal.aborted) setConnectionError(error.message)
     } finally {
@@ -134,17 +135,17 @@ export default function DemoRecording({ wearable, liveBpm, apiBaseUrl, hidden, w
           {metrics.map(({ key, label, unit }) => (
             <div key={key}>
               <strong>{(key === 'heartRate' ? pulse : current[key])?.toLocaleString() ?? '—'}</strong>
-              <span>{label}{unit && ' (' + unit + ')'}</span>
+              <span>{key === 'heartRate' && !active && !recording.liveBpmOnly ? 'Heart rate' : label}{unit && ' (' + unit + ')'}</span>
             </div>
           ))}
         </div>
       )}
-      {active && pulse == null && <p>No recent heart-rate reading. Keep the sensor snug and still.</p>}
+      {active && pulse == null && <p>Waiting for live heart rate. Keep the sensor snug and still.</p>}
       {samples.length > 0 && (
         <details className="demo-history">
           <summary>Recorded updates ({samples.length})</summary>
           <table>
-            <thead><tr><th scope="col">Elapsed</th><th scope="col">Heart BPM</th><th scope="col">Resting BPM</th><th scope="col">Steps</th></tr></thead>
+            <thead><tr><th scope="col">Elapsed</th><th scope="col">{recording.liveBpmOnly ? 'Live BPM' : 'Heart BPM'}</th><th scope="col">Resting BPM</th><th scope="col">Steps</th></tr></thead>
             <tbody>
               {samples.map(({ elapsed, heartRate, restingHeartRate, steps }, index) => (
                 <tr key={index}>

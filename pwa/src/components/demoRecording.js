@@ -1,6 +1,5 @@
 export const DEMO_DURATION_MS = 120_000
 const LIVE_HEART_RATE_MAX_AGE_MS = 30_000
-const BATCH_HEART_RATE_MAX_AGE_MS = 90_000
 
 function timestamp(value) {
   if (!value) return 0
@@ -10,18 +9,12 @@ function timestamp(value) {
 
 export function demoSnapshot(wearable, liveBpm, now = Date.now()) {
   const liveAt = timestamp(liveBpm?.recorded_at)
-  const batchHeartAt = timestamp(wearable?.heart_rate_timestamp)
-  const liveHeartRate = liveBpm?.heart_rate_bpm != null && liveAt + LIVE_HEART_RATE_MAX_AGE_MS > now
-  const heartExpiresAt = liveHeartRate
-    ? liveAt + LIVE_HEART_RATE_MAX_AGE_MS
-    : batchHeartAt + BATCH_HEART_RATE_MAX_AGE_MS
-  const heartRate = liveHeartRate ? liveBpm.heart_rate_bpm : wearable?.heart_rate_bpm
+  const heartExpiresAt = liveAt ? liveAt + LIVE_HEART_RATE_MAX_AGE_MS : 0
 
   return {
     uploadAt: timestamp(wearable?.received_at),
     liveAt,
-    liveHeartRate,
-    heartRate: heartExpiresAt > now ? heartRate ?? null : null,
+    heartRate: heartExpiresAt > now ? liveBpm?.heart_rate_bpm ?? null : null,
     heartExpiresAt,
     restingHeartRate: wearable?.resting_heart_rate_bpm ?? null,
     steps: wearable?.steps ?? null,

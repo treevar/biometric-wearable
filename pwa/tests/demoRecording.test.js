@@ -28,7 +28,7 @@ test('records new batch, heart rate, and step updates once each', () => {
   const afterSteps = recordUpdate(afterLive, snapshotAt({ ...batch, steps: 0 }, null, 30), startedAt + 30_000)
   assert.deepEqual(afterSteps.samples.map(({ elapsed, heartRate, restingHeartRate, steps }) => (
     [elapsed, heartRate, restingHeartRate, steps]
-  )), [[12_000, 71, 61, 18], [20_000, 82, 61, 18], [30_000, 71, 61, 0]])
+  )), [[12_000, null, 61, 18], [20_000, 82, 61, 18], [30_000, null, 61, 0]])
   assert.strictEqual(recordUpdate(afterSteps, snapshotAt({ ...batch, steps: 0 }, live, 35), startedAt + 35_000), afterSteps)
 })
 
@@ -40,12 +40,12 @@ test('keeps recorded values after saving and stops at two minutes', () => {
   assert.strictEqual(recordUpdate(restored, { ...snapshot, steps: 30 }, startedAt + DEMO_DURATION_MS), restored)
 })
 
-test('new step uploads do not present an old heart rate as current', () => {
-  const oldBatch = { ...wearable, heart_rate_bpm: 78, heart_rate_timestamp: '2026-12-10T06:59:53' }
+test('current BPM uses fresh live readings even when the batch has a heart rate', () => {
   const live = { heart_rate_bpm: 91, recorded_at: '2026-12-10T18:00:05Z' }
-  assert.equal(snapshotAt(oldBatch).heartRate, null)
-  assert.equal(snapshotAt(oldBatch, live, 10).heartRate, 91)
-  const stepsOnly = snapshotAt({ ...oldBatch, steps: 28 }, live, 40)
+  assert.equal(snapshotAt(wearable).heartRate, null)
+  assert.equal(snapshotAt(wearable, live, 10).heartRate, 91)
+  const recentBatch = { ...wearable, heart_rate_timestamp: '2026-12-10T18:00:38Z', steps: 28 }
+  const stepsOnly = snapshotAt(recentBatch, live, 40)
   assert.equal(stepsOnly.heartRate, null)
   assert.equal(stepsOnly.restingHeartRate, 62)
   assert.equal(stepsOnly.steps, 28)
