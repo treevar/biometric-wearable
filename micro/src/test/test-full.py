@@ -58,7 +58,7 @@ READING_TIME=60000
 # How long to sleep for
 READING_INTERVAL=60000
 # How often to send live bpm
-LIVE_INTERVAL = 30000
+LIVE_INTERVAL = 5000
 
 # Time to wait for captive portal
 CAPTIVE_WAIT = 60000 
@@ -159,6 +159,7 @@ def send_live_bpm():
 # Netowrk actions that have been requested. A value over 0 means a req for that action was made
 net_actions = {
     "live":0, # Send live BPM
+    "steps": 0, # Send step count
     "batch":0,# Send batches
     "reqs":0  # Sum of total reqs
 }
@@ -187,6 +188,8 @@ def do_reading():
     # Read READINGS_PER times and avg
     start_ticks = time.ticks_ms()
     skin_in_sample = False
+    data = None
+    seq = 0
     # Has 1 second timeout so we dont hang here
     while readings_cnt < READINGS_PER and not tick_diff_reached(start_ticks, 1000):
         data, seq = super_max.get_latest()
@@ -206,6 +209,7 @@ def do_reading():
             
         time.sleep_ms(10)
     skin_contact = skin_in_sample
+    #print(f"[DBG] seq={seq} ir={raw_ir} skin={data.skin} motion={data.dyn_g} bpm={data.bpm} cnt={readings_cnt}")
 
     if(readings_cnt):
         avg_bpm = bpm_sum / readings_cnt
@@ -286,9 +290,11 @@ def main():
                     REJECTION_G_FORCE, HOLDOFF_MS,
                     MAX_OPTICAL_SLEW)
     super_max.attach_imu(motion_tracker)
-    motion_tracker.start()
-    mpu.set_accel_range(8)
+    mpu.enable_accel_all()
+    # mpu.set_accel_range fails, so we need to use direct write
+    mpu.i2c.writeto_mem(0x68, 0x1C, b'\x08')
     mpu.i2c.writeto_mem(0x68, 0x1D, b'\x04')
+    motion_tracker.start()
 
     start_time = time.ticks_ms() # Start time of current cycle
     last_live_send_ts = start_time
@@ -297,6 +303,7 @@ def main():
 
     loop_sleep = 100
     last_steps = 0
+    step_change = False
     while True:
         do_reading()
         taps = motion_tracker.get_taps()
@@ -308,6 +315,7 @@ def main():
             #    print(f"[{"+" if send_live else "-"}] Send live flipped to {"true" if send_live else "false"}")
         if(steps != last_steps):
             last_steps = steps
+            step_change = True
             print("Steps: ", steps)
 
         # Reset net disabled if we have reached the point
@@ -330,6 +338,9 @@ def main():
             start_time = time.ticks_ms()
         if(send_live and tick_diff_reached(last_live_send_ts, LIVE_INTERVAL)):
             add_net_action("live")
+            if(step_change):
+                add_net_action("steps")
+                step_change = False
             last_live_send_ts = time.ticks_ms()
         # Net action has been requested and network is enabled
         if(net_actions["reqs"] > 0 and not net_disabled_until):
@@ -342,6 +353,10 @@ def main():
                     print("[+] Uploading batches")
                     net_sender.send_batches()
                     clear_net_action("batch")
+                if(net_actions["steps"]):
+                    print("[+] Uploading Steps ", steps)
+                    net_sender.send_live_steps(steps)
+                    clear_net_action("steps")
                 super_max._clear_int()
             elif(conn_stat == CONN_TIMEOUT):
                 print(f"[!] Failed getting internet connection. Retrying in {WIFI_RETRY_TIME/1000} s")
