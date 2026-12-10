@@ -12,6 +12,7 @@ HEALTH_CHECK_PERIOD = 60000  # ms between health checks
 EP_HEALTH = "/health/ready"
 EP_BATCH = "/api/readings/batches"
 EP_LIVE_BPM = "/api/readings/live_bpm"
+EP_LIVE_STEPS = "FILL_THIS"
 
 # DigiCert Global Root G2 Cert
 # Exipres Fri, 15 Jan 2038 12:00:00 GMT
@@ -24,7 +25,11 @@ class NetResponse:
     """Minimal response wrapper to preserve res.status_code and res.text interface."""
     def __init__(self, status_code: int, text: str):
         self.status_code = status_code
+        self.ok = good_code(self.status_code)
         self.text = text
+
+    def __bool__(self):
+        return self.ok
 
     def __enter__(self):
         return self
@@ -217,39 +222,37 @@ class NetSender:
         return self._last_health_check_ticks is not None
 
     # Query health endpoint
-    def check_health(self):
+    def check_health(self) -> NetResponse:
         try:
             with self._req_backend("GET", EP_HEALTH, content_type=None) as res:
                 if res.status_code == 200:
                     self._last_health_check_ticks = time.ticks_ms()
-                    return True
                 else:  # 503 if database conn is down
                     self._last_health_check_ticks = None
-                    return False
+                return res
         except Exception as e:
             print(f"Health check failed: {e}")
             self._last_health_check_ticks = None
-            return False
+            return NetResponse(-2, str(e))
 
     # Upload specified batch file, returns whether successful or not
-    def send_batch(self, batch_file_path: str) -> bool:
+    def send_batch(self, batch_file_path: str) -> NetResponse:
         if not self._check_health_if_time():
             print("Server is not up")
-            return False
+            return NetResponse(-1, "Backend down")
         payload = None
         try:
             with open(batch_file_path, "rb") as f:
                 payload = f.read()
 
             with self._req_backend("POST", EP_BATCH, net.HTTP_CONTENT_JSON, payload, auth=True) as res:
-                if not good_code(res.status_code):
+                if not res.ok:
                     print(f"Error uploading batch {batch_file_path}, status code {res.status_code}: {res.text}")
-                    return False
-                return True
+                return res
 
         except Exception as e:
             print(f"[!] NetSender.send_batch(): Batch upload failed for {batch_file_path}: {e}")
-            return False
+            return NetResponse(-2, str(e))
         finally:
             del payload
             gc.collect()
@@ -269,7 +272,7 @@ class NetSender:
             batch = self._batch_man.get_earliest()
         return True
 
-    def send_live_bpm(self, bpm: int | float) -> bool:
+    def send_live_bpm(self, bpm: int | float) -> NetResponse:
         data = {
             'device_id': genCfg.get("id"),
             'heart_rate_bpm': int(bpm),
@@ -277,4 +280,13 @@ class NetSender:
         }
         encoded = json.dumps(data)
         with self._req_backend("POST", EP_LIVE_BPM, net.HTTP_CONTENT_JSON, encoded, auth=True) as res:
+            return res
+
+    def send_live_steps(self, steps: int) -> NetResponse:
+        data = {
+            'device_id': genCfg.get("id"),
+            'steps': steps
+        }
+        encoded = json.dumps(data)
+        with self._req_backend("POST", EP_LIVE_STEPS, net.HTTP_CONTENT_JSON, encoded, auth=True) as res:
             return good_code(res.status_code)
