@@ -45,6 +45,7 @@ class MeasurementBatchV1(ContractModel):
     )
     battery_percent: float | None = Field(default=None, ge=0, le=100)
     firmware_version: str | None = Field(default=None, min_length=1, max_length=64)
+    steps: int | None = Field(default=None, ge=0)
     heart_readings: list[HeartReading] | None = Field(
         default=None, min_length=1, max_length=5_000
     )

@@ -87,7 +87,7 @@ class BatchManager:
     def add_imu_record(self, mvmt_level, mvmt_cnt, quality_score, timestamp=None):
         self._add_record(RECORD_IMU, mvmt_level, mvmt_cnt, quality_score, timestamp)
 
-    def commit_batch(self, battery_percent=None):
+    def commit_batch(self, battery_percent=None, steps=None):
         """Flushes in-memory readings to flash strictly adhering to the upload contract."""
         if not self.batch_has_data():
             return None
@@ -127,6 +127,8 @@ class BatchManager:
                     self.firmware_version,
                 )
             )
+            if steps is not None:
+                f.write(',"steps":%d' % steps)
             if(self.ppg_data):
                 f.write(",\n")
                 f.write('"heart_readings":[')
