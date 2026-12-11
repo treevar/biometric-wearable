@@ -275,7 +275,7 @@ class SuperMax:
         return time.ticks_diff(self._motion_until_ms, now_ms) > 0
 
     def do_agc(self, led, raw):
-        if(self._agc_done):
+        if(self._agc_done and raw < self.target_raw_high):
             return
         led_amp = self.led_amp_ir
         if raw < self.skin_threshold:
