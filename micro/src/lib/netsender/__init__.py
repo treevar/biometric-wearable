@@ -61,6 +61,12 @@ class NetSender:
         self._sock = None
         self._raw_sock = None
 
+        if(self._use_ssl):
+            self._ssl_ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+            self._ssl_ctx.check_hostname = True
+            self._ssl_ctx.verify_mode = ssl.CERT_REQUIRED
+            self._ssl_ctx.load_verify_locations(cafile=ROOT_CA_CERT_PATH)
+
     def _close_sock(self):
         """Cleanly releases both the TLS wrapper and the underlying TCP socket."""
         if self._sock is not None:
@@ -109,13 +115,9 @@ class NetSender:
         raw_sock.connect(addr)
         self._raw_sock = raw_sock
 
+        # Create context once and reuse to avoid fragmentation
         if self._use_ssl:
-            gc.collect()
-            ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-            ctx.check_hostname = True
-            ctx.verify_mode = ssl.CERT_REQUIRED
-            ctx.load_verify_locations(cafile=ROOT_CA_CERT_PATH)
-            self._sock = ctx.wrap_socket(raw_sock, server_hostname=self.host)
+            self._sock = self._ssl_ctx.wrap_socket(raw_sock, server_hostname=self.host)
         else:
             self._sock = raw_sock
         self._sock_open_at = time.ticks_ms()
